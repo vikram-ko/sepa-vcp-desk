@@ -1,12 +1,12 @@
 {
   "meta": {
-    "generated_at": "Pending first cloud scan",
-    "market_date": "\u2014",
+    "generated_at": "2026-12-27 16:13 IST",
+    "market_date": "2026-12-24",
     "source": "YFINANCE",
     "scanned_count": 744,
-    "loaded_count": 0,
-    "nifty_60d": "\u2014",
-    "midcap_status": "\u2014",
+    "loaded_count": 744,
+    "nifty_60d": "+9.25%",
+    "midcap_status": "PASS",
     "stop_engine": "Mechanical"
   },
   "results": []
