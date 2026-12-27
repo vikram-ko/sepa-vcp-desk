@@ -85,6 +85,24 @@
     .tab-view { display: none; }
     .tab-view.active { display: block; }
 
+    .health-banner {
+      display: none;
+      margin-bottom: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 12px;
+      line-height: 1.45;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      background: rgba(120, 53, 15, 0.28);
+      color: #fde68a;
+    }
+    .health-banner.show { display: block; }
+    .health-banner.critical {
+      border-color: rgba(248, 113, 113, 0.5);
+      background: rgba(127, 29, 29, 0.3);
+      color: #fecaca;
+    }
+    .health-banner b { color: #fff; }
     .filter-row {
       display: flex;
       gap: 8px;
@@ -324,6 +342,7 @@
   <main>
     <!-- TAB 1: SETUPS -->
     <section class="tab-view active" id="tab-setups">
+      <div class="health-banner" id="healthBanner"></div>
       <div class="filter-row" id="filterRow">
         <button class="chip active" data-filter="ALL">All (<span id="cAll">0</span>)</button>
         <button class="chip" data-filter="BREAKOUT_TODAY">Breakout Today (<span id="cBo">0</span>)</button>
@@ -350,7 +369,7 @@
           <span class="badge b-blue">Auto + Telegram</span>
         </div>
         <div class="sched-row">
-          <div><b>3:50 PM IST</b><div class="company">Full 744-Stock EOD VCP v7 Scan</div></div>
+          <div><b>4:30 PM IST</b><div class="company">Full 744-Stock EOD VCP v7 Scan</div></div>
           <span class="badge b-green">Auto + Telegram</span>
         </div>
         <div class="sched-row">
@@ -427,7 +446,7 @@
         container.innerHTML = `
           <div class="empty-state">
             <h2>No Active VCP Setups${activeFilter === "ALL" ? " Today" : " in This Filter"}</h2>
-            <p>Cash is a position. Your weekday cloud runner automatically refreshes at 3:50 PM IST and sends a Telegram alert when handles or breakouts trigger.</p>
+            <p>Cash is a position. Your weekday cloud runner automatically refreshes at 4:30 PM IST and sends a Telegram alert when handles or breakouts trigger.</p>
           </div>`;
         return;
       }
@@ -604,6 +623,17 @@
         document.getElementById("dMktDate").textContent = meta.market_date || "—";
         document.getElementById("dUniv").textContent = `${meta.loaded_count || 0} / ${meta.scanned_count || 744}`;
         document.getElementById("dEngine").textContent = meta.stop_engine || "Mechanical";
+
+        const dh = meta.data_health || null;
+        const hb = document.getElementById("healthBanner");
+        if (dh && dh.check_pc) {
+          hb.innerHTML = `⚠️ <b>${esc(dh.status)}:</b> ${esc(dh.message)}`;
+          hb.classList.add("show");
+          hb.classList.toggle("critical", dh.status === "LOW_COVERAGE");
+        } else {
+          hb.classList.remove("show", "critical");
+          hb.textContent = "";
+        }
 
         document.getElementById("cAll").textContent = String(allSetups.length);
         document.getElementById("cBo").textContent = String(allSetups.filter(r => r.status === "BREAKOUT_TODAY").length);
