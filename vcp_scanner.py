@@ -1014,6 +1014,8 @@ def main():
     actionable = []
     state_map = {}
     errors = 0
+    loaded_count = 0
+    matched_date_count = 0
 
     for i, row in uni_df.iterrows():
         sym = row["Symbol"]
@@ -1032,6 +1034,9 @@ def main():
             if df is None or len(df) == 0:
                 errors += 1
                 continue
+            loaded_count += 1
+            if last_market_date and df["date"].iloc[-1].strftime("%Y-%m-%d") == last_market_date:
+                matched_date_count += 1
             rec, st_entry = replay_universal_v7(sym, cname, ind, isin, df, nifty_ret_map, midcap_ok_map)
             if rec is not None:
                 actionable.append(rec)
@@ -1041,7 +1046,47 @@ def main():
 
     if args.source == "kite" and not args.cache_only:
         save_json_file(TOKENS_FILE, tokens_cache)
-    save_json_file(STATE_FILE, state_map)
+
+    # ---- Data Health / Freshness Check (guards against holidays, Muhurat & Yahoo lag) ----
+    prev_meta = load_json_file(OUT_JSON, {}).get("meta", {})
+    prev_mkt_date = str(prev_meta.get("market_date", ""))
+    today_ist = datetime.now(IST).date()
+    today_str = today_ist.strftime("%Y-%m-%d")
+    is_weekday = today_ist.weekday() < 5
+    match_ratio = (matched_date_count / loaded_count) if loaded_count > 0 else 0.0
+
+    health_status = "OK"
+    health_issues = []
+    if loaded_count < min(680, int(total * 0.9)):
+        health_status = "LOW_COVERAGE"
+        health_issues.append(f"Only {loaded_count}/{total} stocks loaded from {args.source.upper()}")
+    if last_market_date and loaded_count > 0 and match_ratio < 0.90:
+        health_status = "PARTIAL_LAG"
+        health_issues.append(f"{matched_date_count}/{loaded_count} ({match_ratio*100:.0f}%) stocks match {last_market_date}")
+    if is_weekday and last_market_date and last_market_date < today_str and args.source == "yfinance":
+        if health_status == "OK":
+            health_status = "STALE_FEED"
+        health_issues.append(f"Latest bar is {last_market_date} (today is {today_str} — holiday, special session, or feed lag)")
+
+    if health_issues:
+        health_message = (
+            f"Data health: {health_status} — {'; '.join(health_issues)}. "
+            "Cross-check shortlisted names on PC (kite-cli) before taking action."
+        )
+    else:
+        health_message = f"Healthy — {matched_date_count}/{loaded_count} stocks synced to {last_market_date or today_str}."
+
+    skip_state_overwrite = (
+        args.source == "yfinance"
+        and prev_mkt_date
+        and last_market_date == prev_mkt_date
+        and health_status in ("STALE_FEED", "LOW_COVERAGE")
+        and STATE_FILE.exists()
+    )
+    if skip_state_overwrite:
+        print(f"[WARN] Stale/low-coverage feed ({health_status}); keeping previous state.json intact.")
+    else:
+        save_json_file(STATE_FILE, state_map)
 
     # Sort: BREAKOUT_TODAY -> IN_HANDLE -> BREAKOUT_ACTIVE
     order = {"BREAKOUT_TODAY": 0, "IN_HANDLE": 1, "BREAKOUT_ACTIVE": 2}
@@ -1085,10 +1130,16 @@ def main():
         "market_date": last_market_date or datetime.now(IST).strftime("%Y-%m-%d"),
         "source": args.source.upper(),
         "scanned_count": total,
-        "loaded_count": len(yf_data_map) if args.source == "yfinance" else total - errors,
+        "loaded_count": loaded_count,
+        "matched_date_count": matched_date_count,
         "nifty_60d": f"{nifty_60d_latest:+.2f}%" if nifty_60d_latest is not None else "N/A",
         "midcap_status": "PASS" if midcap_ok_latest else "FAIL",
         "stop_engine": STOP_ENGINE,
+        "data_health": {
+            "status": health_status,
+            "message": health_message,
+            "check_pc": health_status != "OK",
+        },
     }
     payload = {"meta": meta, "results": actionable}
     save_json_file(OUT_JSON, payload)
@@ -1125,6 +1176,8 @@ def main():
                 f"NIFTY 60d: {meta['nifty_60d']} | Midcap 150: {meta['midcap_status']}",
                 "0 active VCP Handles or Breakouts today. Cash is a position.",
             ]
+        if health_status != "OK":
+            lines.append(f"\n⚠️ {health_message}")
         if DASHBOARD_URL:
             lines.append(f"\nOpen Desk: {DASHBOARD_URL}")
         send_telegram("\n".join(lines))
