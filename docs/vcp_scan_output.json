@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generated_at": "2026-12-27 20:39 IST",
+    "generated_at": "2026-12-29 02:47 IST",
     "market_date": "2026-12-24",
     "source": "YFINANCE",
     "scanned_count": 744,
@@ -10,9 +10,9 @@
     "midcap_status": "PASS",
     "stop_engine": "Mechanical",
     "data_health": {
-      "status": "OK",
-      "message": "Healthy \u2014 744/744 stocks synced to 2026-12-24.",
-      "check_pc": false
+      "status": "STALE_FEED",
+      "message": "Data health: STALE_FEED \u2014 Latest bar is 2026-12-24 (today is 2026-12-29 \u2014 holiday, special session, or feed lag). Cross-check shortlisted names on PC (kite-cli) before taking action.",
+      "check_pc": true
     }
   },
   "results": []
