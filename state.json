@@ -1,1 +1,16 @@
-{}
+{
+  "BANCOINDIA": {
+    "status": "IN_HANDLE",
+    "company_name": "Banco Products (India) Ltd.",
+    "industry": "Automobile and Auto Components",
+    "setup_date": "2026-12-29",
+    "breakout_date": "",
+    "pivot": 705.8,
+    "mech_sl": 677.05,
+    "atr_sl": 664.21,
+    "r1_trail": 734.55,
+    "r2_target": 763.3,
+    "vol50": 721314.66,
+    "vol_med20": 182581.0
+  }
+}
