@@ -1,8 +1,24 @@
 {
   "meta": {
-    "generated_at": "2026-12-29 01:51 IST",
+    "generated_at": "2026-12-29 22:57 IST",
     "source": "YFINANCE",
-    "checked_count": 0
+    "checked_count": 1
   },
-  "results": []
+  "results": [
+    {
+      "symbol": "BANCOINDIA",
+      "status": "IN_HANDLE",
+      "bar_date": "2026-12-29",
+      "ltp": 688.75,
+      "pivot": 705.8,
+      "mech_sl": 677.05,
+      "high": 695.75,
+      "low": 678.85,
+      "rng_pct": 58.6,
+      "vol_pct_m20": 70.5,
+      "vol_distorted": true,
+      "verdict": "NOT TRIGGERED",
+      "action": "Still inside handle \u2014 watch Pivot for manual entry."
+    }
+  ]
 }
