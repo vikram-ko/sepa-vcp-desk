@@ -1,8 +1,7 @@
-# SEPA / VCP Universal v7 — Cloud Desk & iOS PWA
+# SEPA / VCP Universal v8 Cloud Desk
 
-Automated weekday NSE swing-trading scanner (Pine Universal v7 parity) running on GitHub Actions (`yfinance` zero-login feed) with Telegram alerts, cloud-resilient corporate filings, stock/sector news, and 3 curated one-tap X.com catalyst buttons.
-
-- **15:15 IST (Mon–Fri):** `squat_monitor.py` live breakout & squat check
-- **15:50 IST (Mon–Fri):** `vcp_scanner.py` full 744-stock EOD scan
-- **Mobile Dashboard:** Served via GitHub Pages from `/docs` (Safari -> Share -> Add to Home Screen)
-- **Execution:** 100% manual discretionary entry and sizing (no GTTs, no fixed capital)
+- **Pine Script v8:** `SEPA_VCP_Universal_v8.pine` (2-Tier Hybrid: 8 Hard Trap Guards + Traffic-Light Grade A / B / SKIP HUD & Labels).
+- **Cloud EOD Scanner:** `vcp_scanner.py` (exact Pine v8 parity, ₹10 Cr 20d median turnover floor, BSE/NSE 14-day filings & Earnings/Board Meeting auto-skip, NumPy-safe JSON).
+- **Live 3:15 PM Monitor:** `squat_monitor.py` (v8-aware: Gap-Chase > 2.5% guard, Vol vs Med20 check, auto-skips SKIP handles).
+- **PWA Dashboard:** `docs/index.html` (Grade A / Grade B / Skip cards + playbook cues).
+- **Precision Scheduling:** Triggered via `cron-job.org` (`workflow_dispatch`) at 15:15 IST and 16:30 IST Mon–Fri.
