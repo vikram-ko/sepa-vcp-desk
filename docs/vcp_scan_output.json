@@ -1,94 +1,13 @@
 {
   "meta": {
-    "generated_at": "2026-12-29 22:55 IST",
-    "market_date": "2026-12-29",
+    "generated_at": "Pending first cloud scan",
+    "market_date": "\u2014",
     "source": "YFINANCE",
     "scanned_count": 744,
-    "loaded_count": 744,
-    "matched_date_count": 744,
-    "nifty_60d": "+11.26%",
-    "midcap_status": "PASS",
-    "stop_engine": "Mechanical",
-    "data_health": {
-      "status": "OK",
-      "message": "Healthy \u2014 744/744 stocks synced to 2026-12-29.",
-      "check_pc": false
-    }
+    "loaded_count": 0,
+    "nifty_60d": "\u2014",
+    "midcap_status": "\u2014",
+    "stop_engine": "Mechanical"
   },
-  "results": [
-    {
-      "symbol": "BANCOINDIA",
-      "company_name": "Banco Products (India) Ltd.",
-      "short_name": "Banco Products",
-      "industry": "Automobile and Auto Components",
-      "isin": "INE213C01025",
-      "status": "IN_HANDLE",
-      "is_young_ipo": false,
-      "raw_setup_today": true,
-      "setup_date": "2026-12-29",
-      "breakout_date": "",
-      "bars_elapsed": 0,
-      "last_date": "2026-12-29",
-      "ltp": 688.75,
-      "dist_pivot_pct": -2.42,
-      "pivot": 705.8,
-      "mech_sl": 677.05,
-      "atr_sl": 664.21,
-      "active_sl": 677.05,
-      "risk_pct": 4.07,
-      "r1_trail": 734.55,
-      "r2_target": 763.3,
-      "sma50": 667.1,
-      "sma200": 631.52,
-      "ext_50sma_pct": 3.2,
-      "extended_flag": false,
-      "atr_ratio_pct": 56.8,
-      "vol_pct_50d": 19.4,
-      "vol_pct_med20": 76.5,
-      "vol_distorted": true,
-      "rsi14": 46.9,
-      "close_rng_pct": 58.6,
-      "weak_candle": false,
-      "mom_weak": true,
-      "breakout_quality": "IN HANDLE",
-      "note": "",
-      "links": {
-        "short_name": "Banco Products",
-        "wires": "https://x.com/search?q=%28%22BANCOINDIA%22%20OR%20%22Banco%20Products%22%29%20%28from%3Amarketalertsz%20OR%20from%3AREDBOXINDIA%20OR%20from%3AVPickr%20OR%20from%3ACNBCTV18Live%20OR%20from%3ANDTVProfitIndia%20OR%20from%3AETMarkets%20OR%20from%3AETNOWlive%20OR%20from%3Avluxeinvests%20OR%20from%3APTI_News%29%20-filter%3Areplies&f=live",
-        "desks": "https://x.com/search?q=%28%22BANCOINDIA%22%20OR%20%22Banco%20Products%22%29%20%28from%3Amoneycontrolcom%20OR%20from%3Absindia%20OR%20from%3Alivemint%20OR%20from%3Abusinessline%20OR%20from%3Ayatinmota%20OR%20from%3Animeshscnbc%20OR%20from%3Ablitzkreigm%20OR%20from%3Ahormaz_fatakia%20OR%20from%3ASharad9Dubey%20OR%20from%3Aarijitbarman76%29%20-filter%3Areplies&f=live",
-        "redflags": "https://x.com/search?q=%28%22BANCOINDIA%22%20OR%20%22Banco%20Products%22%29%20%28from%3Asuchetadalal%20OR%20from%3Anrmangal%20OR%20from%3Aleading_nowhere%20OR%20from%3ALiveLawIndia%20OR%20from%3Abarandbench%20OR%20from%3ASEBI_India%20OR%20from%3ACCI_India%20OR%20from%3ATijori1%20OR%20from%3APIB_India%20OR%20from%3AFinMinIndia%29%20-filter%3Areplies&f=live",
-        "sector_handles": [
-          "PIB_India",
-          "FinMinIndia"
-        ],
-        "nse_url": "https://www.nseindia.com/get-quotes/equity?symbol=BANCOINDIA",
-        "tv_url": "https://www.tradingview.com/chart/?symbol=NSE%3ABANCOINDIA"
-      },
-      "filings": [
-        {
-          "source": "NSE",
-          "date": "23-Dec-2026",
-          "text": "Copy of Newspaper Publication",
-          "risk_flag": false
-        }
-      ],
-      "news": [
-        {
-          "type": "STOCK",
-          "title": "Banco Products fixes Sep 12 as record date for FY26 final dividend - scanx.trade",
-          "link": "https://news.google.com/rss/articles/CBMiygFBVV95cUxNSlo5ZTQtRXVpSXJHeXl0d0QyUlJUM0JRaXpIbFJtQVRkYmFmQnpBclZNVXpsUWZIbmU0TnpNM3pCQ0dEMzBmTVZCQjBoU3BVcU1CNnV5YWR6WVphMUpmNkhOeDE2enJoVkswc0JkSEtOWFFIZlM4S3Y0ald1N1RiTENhSUNXRTZMNk1iZ2ZfY3NycEFpSzhzY1BCY09lZXA1RnZmcnZCMllGVDNlYmVfSGJFS3lLNjd3YnZtN0pNbFAwd3otVXh4STdR?oc=5"
-        },
-        {
-          "type": "STOCK",
-          "title": "Bosch shares rally 12% after stock split, bonus issue come into effect for appliance maker - The Economic Times",
-          "link": "https://news.google.com/rss/articles/CBMi9AFBVV95cUxNUzNxVnFsSldNMnltSTFJNGxVaTlkeFlBb19qQjJwUDhiUGRobjQ3YlhlSy1zeHBvQU5TakJNMWFFM25DdEkweEJSY2RnVmZuVXpLTTZVMkZ5bzlZdFJRanRxU1E1Ym1QU2d2LTJVNjlNYUUza0h3Rmw0aEh2NmF1ejZ1OWdCa3R2dGdhQV9adWhnUVFmWkthQVhUdkJsU0xEYnVTcmFldFNVRTZaMHd4eTZRcG1EUVF0UzF0SGNPNElxcS1CQlNJYXVwLV9vRnRaY1pQLThYRFNFSVIyWlFvWkJ2RHd4alpFQ0FXUjUzdjN3LTlo0gH6AUFVX3lxTE1MajJxRmdNaTNjNkh1S251WmRDMFlXZ3hfX1BTY0ZPSFo1VWhwN3hOMDQ4bDdnWFNPTDJRa3FzRVNGVzc4aFlrckV6T3Jjbmg5Vm9CTDNaMDZLV2pFV3hHbUdPbzJGOUh3a1FMS3MtdVVaTmdSYXRQUHVMaDl3UEJvR2NPOC1sQWlIeHl5T21ZWTExaFhXRkpfTG43N0JCY3JDMHRBY0NLamRURHBGbFZEUDZhcDZpeXBGYWdhb0VEb0tuY0xsVi1Ha21zcEdJWFUtX1lnbGw1a3BFWDdOTmhkd3dtQlVUVG9yb25VYVJ2M19EV28ybmRyaEE?oc=5"
-        },
-        {
-          "type": "SECTOR",
-          "title": "India-EU FTA: 7 Sectors to Watch After Tariff Cuts - Equitymaster",
-          "link": "https://news.google.com/rss/articles/CBMiuwFBVV95cUxORTZzbGZwMWFiakNYMUNTZm5DT2cta05FNkpXbTZpVEFmQ1RrVVBtRUZES0ZRaFlXcm55Tl9Ed0FBMFo5MU1zbEVPdzFac25oeVlaVWFBdjM5YUF1Z1d0TXE2cGFrZVZuUjRtNndTQTVMY2Rnc1BRYmltWGxnYkFrVmRXbm5zTFp6TVZVZzFfUVhyWGRnNWFFYWZ4UHNkNzdUZjFQZGRIMjljRXZRMjhkQWh4WFdoVVd0Z1ZB?oc=5"
-        }
-      ]
-    }
-  ]
+  "results": []
 }

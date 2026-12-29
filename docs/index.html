@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#0b1120" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>SEPA / VCP v7 Desk</title>
+  <title>SEPA / VCP v8 Desk</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -132,6 +132,14 @@
       margin-bottom: 12px;
     }
     .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .card.grade-a { border-left: 3px solid var(--green); }
+    .card.grade-b { border-left: 3px solid var(--gold); }
+    .card.grade-skip { border-left: 3px solid var(--red); opacity: 0.85; }
+    .badge-row { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+    .cue-box { margin-top: 9px; padding: 7px 10px; border-radius: 9px; font-size: 11.5px; line-height: 1.4; }
+    .cue-a { background: rgba(34, 197, 94, 0.10); border: 1px solid rgba(34, 197, 94, 0.28); color: #bbf7d0; }
+    .cue-b { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a; }
+    .cue-skip { background: rgba(248, 113, 113, 0.14); border: 1px solid rgba(248, 113, 113, 0.4); color: #fecaca; }
     .sym { font-size: 18px; font-weight: 800; letter-spacing: 0.01em; }
     .company { font-size: 12px; color: var(--muted); margin-top: 2px; }
     .badge {
@@ -326,7 +334,7 @@
   <header>
     <div class="hdr-top">
       <div class="brand">
-        <h1>SEPA / VCP Universal v7</h1>
+        <h1>SEPA / VCP Universal v8</h1>
         <div class="sub" id="lastSync">Loading desk data...</div>
       </div>
       <button class="refresh-btn" id="refreshBtn">Refresh</button>
@@ -345,6 +353,8 @@
       <div class="health-banner" id="healthBanner"></div>
       <div class="filter-row" id="filterRow">
         <button class="chip active" data-filter="ALL">All (<span id="cAll">0</span>)</button>
+        <button class="chip" data-filter="GRADE_A">🟢 Grade A (<span id="cGrA">0</span>)</button>
+        <button class="chip" data-filter="GRADE_B">🟡 Grade B (<span id="cGrB">0</span>)</button>
         <button class="chip" data-filter="BREAKOUT_TODAY">Breakout Today (<span id="cBo">0</span>)</button>
         <button class="chip" data-filter="IN_HANDLE">In Handle (<span id="cHdl">0</span>)</button>
         <button class="chip" data-filter="BREAKOUT_ACTIVE">Active (<span id="cAct">0</span>)</button>
@@ -369,7 +379,7 @@
           <span class="badge b-blue">Auto + Telegram</span>
         </div>
         <div class="sched-row">
-          <div><b>4:30 PM IST</b><div class="company">Full 744-Stock EOD VCP v7 Scan</div></div>
+          <div><b>4:30 PM IST</b><div class="company">Full 744-Stock EOD VCP v8 Scan (cron-job.org)</div></div>
           <span class="badge b-green">Auto + Telegram</span>
         </div>
         <div class="sched-row">
@@ -432,33 +442,48 @@
     function verdictBadgeClass(v) {
       if (v === "STRONG BREAKOUT") return "b-green";
       if (v === "MODERATE") return "b-blue";
+      if (v === "GAP CHASE") return "b-gold";
       if (v.includes("SQUAT")) return "b-red";
       return "b-gray";
+    }
+
+    function gradeMeta(g) {
+      if (g === "A") return { cls: "b-green", card: "grade-a", cue: "cue-a", lbl: "🟢 GRADE A" };
+      if (g === "B") return { cls: "b-gold", card: "grade-b", cue: "cue-b", lbl: "🟡 GRADE B" };
+      if (g === "SKIP") return { cls: "b-red", card: "grade-skip", cue: "cue-skip", lbl: "🔴 SKIP" };
+      return { cls: "b-gray", card: "", cue: "cue-a", lbl: "VCP" };
     }
 
     function renderSetups() {
       const container = document.getElementById("setupsList");
       const filtered = activeFilter === "ALL"
         ? allSetups
-        : allSetups.filter(r => r.status === activeFilter);
+        : activeFilter === "GRADE_A"
+          ? allSetups.filter(r => r.grade === "A")
+          : activeFilter === "GRADE_B"
+            ? allSetups.filter(r => r.grade === "B")
+            : allSetups.filter(r => r.status === activeFilter);
 
       if (!filtered.length) {
         container.innerHTML = `
           <div class="empty-state">
             <h2>No Active VCP Setups${activeFilter === "ALL" ? " Today" : " in This Filter"}</h2>
-            <p>Cash is a position. Your weekday cloud runner automatically refreshes at 4:30 PM IST and sends a Telegram alert when handles or breakouts trigger.</p>
+            <p>Cash is a position. Your weekday cloud runner automatically refreshes at 4:30 PM IST (via cron-job.org) and sends a Telegram alert when Grade A/B setups trigger.</p>
           </div>`;
         return;
       }
 
       container.innerHTML = filtered.map(r => {
+        const gm = gradeMeta(r.grade || "A");
         const flags = [];
         if (r.raw_setup_today) flags.push('<span class="flag f-ok">RAW TODAY</span>');
         if (r.is_young_ipo) flags.push('<span class="flag f-info">IPO MODE</span>');
-        if (r.extended_flag) flags.push('<span class="flag f-warn">EXT &gt; 20%</span>');
-        if (r.vol_distorted) flags.push('<span class="flag f-red">50D DISTORTED</span>');
-        if (r.mom_weak) flags.push('<span class="flag f-warn">RSI/EMA20 WEAK</span>');
-        if (r.weak_candle) flags.push('<span class="flag f-warn">WEAK CLOSE</span>');
+        for (const hf of (r.hard_skip_flags || [])) {
+          flags.push(`<span class="flag f-red">⛔ ${esc(hf)}</span>`);
+        }
+        for (const cf of (r.caution_flags || [])) {
+          flags.push(`<span class="flag f-warn">⚠️ ${esc(cf)}</span>`);
+        }
         if (r.status !== "IN_HANDLE" && r.breakout_quality) {
           const good = r.breakout_quality.includes("MASSIVE") || r.breakout_quality.includes("GOOD");
           flags.push(`<span class="flag ${good ? "f-ok" : "f-red"}">${esc(r.breakout_quality)}</span>`);
@@ -472,7 +497,7 @@
 
         const filingsHtml = filings.length
           ? filings.map(f => `<div class="cat-item ${f.risk_flag ? "risk" : ""}"><span class="cat-tag">[${esc(f.risk_flag ? "RISK" : (f.source || "FILING"))}]</span>${esc(f.date || "")} — ${esc(f.text)}</div>`).join("")
-          : '<div class="cat-item" style="color:#94a3b8;">No exchange filings returned for last 14 days — tap X: Filings &amp; Wires or NSE below.</div>';
+          : '<div class="cat-item" style="color:#94a3b8;">No exchange filings returned for last 14 days — tap X: Wires or NSE below.</div>';
 
         const newsHtml = news.map(n => {
           const inner = `<span class="cat-tag">[${esc(n.type)}]</span>${esc(n.title)}`;
@@ -484,15 +509,19 @@
         const distStr = `${dist >= 0 ? "+" : ""}${dist.toFixed(1)}% vs Piv`;
 
         return `
-          <article class="card">
+          <article class="card ${gm.card}">
             <div class="card-head">
               <div>
                 <div class="sym">${esc(r.symbol)}</div>
                 <div class="company">${esc(r.company_name || r.short_name || "")} · ${esc(r.industry || "")} · ${esc(r.setup_date)} (${esc(r.bars_elapsed)}d)</div>
               </div>
-              <span class="badge ${statusBadgeClass(r.status)}">${esc((r.status || "").replace(/_/g, " "))}</span>
+              <div class="badge-row">
+                <span class="badge ${gm.cls}">${gm.lbl}</span>
+                <span class="badge ${statusBadgeClass(r.status)}">${esc((r.status || "").replace(/_/g, " "))}</span>
+              </div>
             </div>
             ${flags.length ? `<div class="flags">${flags.join("")}</div>` : ""}
+            ${r.grade_cue ? `<div class="cue-box ${gm.cue}"><b>Desk Cue:</b> ${esc(r.grade_cue)}</div>` : ""}
 
             <div class="levels">
               <div class="lvl-box">
@@ -528,10 +557,11 @@
             </div>
 
             <div class="metrics-bar">
-              <span>ATR(5/20): <b>${fmtNum(r.atr_ratio_pct, 0)}%</b></span>
-              <span>Vol 50d/M20: <b>${fmtNum(r.vol_pct_50d, 0)}%/${fmtNum(r.vol_pct_med20, 0)}%</b></span>
+              <span>ATR: <b>${fmtNum(r.atr_ratio_pct, 0)}%</b></span>
+              <span>Vol/M20: <b>${fmtNum(r.vol_pct_med20, 0)}%</b></span>
+              <span>Base: <b>${fmtNum(r.base_pos_pct, 0)}%</b></span>
+              <span>Med20: <b>₹${fmtNum(r.med20_turn_cr, 1)}Cr</b></span>
               <span>RSI: <b>${fmtNum(r.rsi14, 1)}</b></span>
-              <span>Rng: <b>${fmtNum(r.close_rng_pct, 0)}%</b></span>
             </div>
 
             <div class="x-row">
@@ -636,6 +666,8 @@
         }
 
         document.getElementById("cAll").textContent = String(allSetups.length);
+        document.getElementById("cGrA").textContent = String(allSetups.filter(r => r.grade === "A").length);
+        document.getElementById("cGrB").textContent = String(allSetups.filter(r => r.grade === "B").length);
         document.getElementById("cBo").textContent = String(allSetups.filter(r => r.status === "BREAKOUT_TODAY").length);
         document.getElementById("cHdl").textContent = String(allSetups.filter(r => r.status === "IN_HANDLE").length);
         document.getElementById("cAct").textContent = String(allSetups.filter(r => r.status === "BREAKOUT_ACTIVE").length);
