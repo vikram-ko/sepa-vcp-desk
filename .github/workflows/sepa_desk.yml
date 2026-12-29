@@ -26,10 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -47,7 +47,7 @@ jobs:
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: python squat_monitor.py --source yfinance
 
-      - name: Run 3:50 PM EOD VCP v7 Scanner
+      - name: Run 4:30 PM EOD VCP v7 Scanner
         if: |
           (github.event_name == 'schedule' && github.event.schedule == '0 11 * * 1-5') ||
           (github.event_name == 'workflow_dispatch' && (inputs.mode == 'eod_scan' || inputs.mode == 'both'))
