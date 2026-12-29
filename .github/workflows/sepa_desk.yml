@@ -1,11 +1,8 @@
-name: SEPA VCP v7 Cloud Desk
+name: SEPA VCP v8 Cloud Desk
 
 on:
-  schedule:
-    # 15:15 IST (09:45 UTC) Mon-Fri -> Live Squat & Volume Check
-    - cron: '45 9 * * 1-5'
-    # 16:30 IST (11:00 UTC) Mon-Fri -> Full 744-Stock EOD VCP Scan
-    - cron: '0 11 * * 1-5'
+  # Triggered on the dot at 15:15 IST & 16:30 IST Mon-Fri via cron-job.org
+  # (GitHub native schedule: removed to avoid delayed duplicate 2 AM runs)
   workflow_dispatch:
     inputs:
       mode:
@@ -37,20 +34,16 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 3:15 PM Squat Monitor
-        if: |
-          (github.event_name == 'schedule' && github.event.schedule == '45 9 * * 1-5') ||
-          (github.event_name == 'workflow_dispatch' && (inputs.mode == 'squat_check' || inputs.mode == 'both'))
+      - name: Run 3:15 PM Squat Monitor (v8)
+        if: inputs.mode == 'squat_check' || inputs.mode == 'both'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: python squat_monitor.py --source yfinance
 
-      - name: Run 4:30 PM EOD VCP v7 Scanner
-        if: |
-          (github.event_name == 'schedule' && github.event.schedule == '0 11 * * 1-5') ||
-          (github.event_name == 'workflow_dispatch' && (inputs.mode == 'eod_scan' || inputs.mode == 'both'))
+      - name: Run 4:30 PM EOD VCP v8 Scanner
+        if: inputs.mode == 'eod_scan' || inputs.mode == 'both'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -63,7 +56,7 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add state.json docs/vcp_scan_output.json docs/squat_output.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore: update SEPA VCP desk data [skip ci]"
+            git commit -m "chore: update SEPA VCP v8 desk data [skip ci]"
             git push
           else
             echo "No changes to commit."
