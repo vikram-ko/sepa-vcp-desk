@@ -135,9 +135,24 @@ def load_json_file(path, default):
     return default
 
 
+def _json_default(obj):
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        val = float(obj)
+        return None if (np.isnan(val) or np.isinf(val)) else val
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, (date, datetime)):
+        return obj.isoformat()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
 def save_json_file(path, data):
     with open(path, "w", encoding="utf-8") as fp:
-        json.dump(data, fp, indent=2)
+        json.dump(data, fp, indent=2, default=_json_default)
 
 
 def clean_company_name(name, symbol):
@@ -864,11 +879,11 @@ def replay_universal_v7(symbol, company_name, industry, isin, df, nifty_ret_map,
     vmed20_last = float(vol_med20[i]) if not np.isnan(vol_med20[i]) else 0.0
     v50_last = float(vol50[i]) if not np.isnan(vol50[i]) else 0.0
     vr_m20_last = (float(vol[i]) / vmed20_last * 100.0) if vmed20_last > 0 else 0.0
-    vol_distorted = (v50_last / vmed20_last >= 2.0) if vmed20_last > 0 else False
+    vol_distorted = bool((v50_last / vmed20_last >= 2.0) if vmed20_last > 0 else False)
     rsi_last = float(rsi14[i]) if not np.isnan(rsi14[i]) else 50.0
     cr_last = float(cr_pct[i])
-    weak_candle = (cr_last < 45.0) or (close[i] < open_p[i] * 0.985)
-    mom_weak = (close[i] < ema20[i]) or (rsi_last < 55.0)
+    weak_candle = bool((cr_last < 45.0) or (float(close[i]) < float(open_p[i]) * 0.985))
+    mom_weak = bool((float(close[i]) < float(ema20[i])) or (rsi_last < 55.0))
 
     lock_piv = round(float(active_pivot), 2)
     lock_msl = round(float(active_sl), 2)
@@ -929,7 +944,7 @@ def replay_universal_v7(symbol, company_name, industry, isin, df, nifty_ret_map,
         "sma50": round(s50_last, 2),
         "sma200": round(s200_last, 2),
         "ext_50sma_pct": round(ext_50, 1),
-        "extended_flag": ext_50 > 20.0,
+        "extended_flag": bool(ext_50 > 20.0),
         "atr_ratio_pct": round(atr_r_last, 1),
         "vol_pct_50d": round(vr50_last, 1),
         "vol_pct_med20": round(vr_m20_last, 1),
@@ -992,10 +1007,11 @@ def main():
     midcap_label = "NIFTY MIDCAP 150"
     try:
         if args.source == "yfinance":
-            df_mid = fetch_yf_single("NIFTY_MIDCAP_150.NS", period="2y")
+            df_mid = fetch_yf_single("MID150BEES.NS", period="2y")
+            midcap_label = "MID150BEES (Midcap 150 Proxy)"
             if len(df_mid) < 60:
-                df_mid = fetch_yf_single("MID150BEES.NS", period="2y")
-                midcap_label = "MID150BEES (Midcap 150 Proxy)"
+                df_mid = fetch_yf_single("HDFCMID150.NS", period="2y")
+                midcap_label = "HDFCMID150 (Midcap 150 Proxy)"
         else:
             df_mid = fetch_or_update_kite_candles("NIFTYMIDCAP150", tokens_cache, "NSE:NIFTY MIDCAP 150", full_days=420, skip_fetch=args.cache_only)
         df_mid["sma50"] = df_mid["close"].rolling(50).mean()
