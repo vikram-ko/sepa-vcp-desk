@@ -19,7 +19,12 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 IST = timezone(timedelta(hours=5, minutes=30))
-GAP_CHASE_PCT = 2.5
+
+# Binary 3:15 PM Execution Gate Thresholds (Exact Pine v9 Parity)
+BO_VOL_MIN_PCT = 100.0
+BO_CR_MIN_PCT = 50.0
+BO_MAX_CHASE_PCT = 4.0
+MAX_EFF_RISK_PCT = 7.5
 
 BASE_DIR = Path(__file__).parent
 DOCS_DIR = BASE_DIR / "docs"
@@ -37,11 +42,49 @@ def now_ist_str():
     return datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
 
 
+KITE_AUTH_SIGNATURES = (
+    "session expired",
+    "kite auth login",
+    "tokenexception",
+    "invalid api_key",
+    "access_token",
+    "not logged in",
+    "unauthorized",
+    "auth required",
+)
+
+
+class KiteAuthError(RuntimeError):
+    """Raised immediately when Kite CLI session is expired or unauthenticated."""
+
+
+def _is_kite_auth_error(text):
+    low = str(text or "").lower()
+    return any(sig in low for sig in KITE_AUTH_SIGNATURES)
+
+
 def run_kite(args):
-    proc = subprocess.run(["kite", "--json"] + args, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(["kite", "--json"] + args, capture_output=True, text=True)
+    except FileNotFoundError as exc:
+        raise KiteAuthError("`kite` CLI executable not found in PATH.") from exc
+    raw_out = (proc.stdout or "").strip()
+    raw_err = (proc.stderr or "").strip()
+    combined = f"{raw_err}\n{raw_out}".strip()
     if proc.returncode != 0:
-        raise RuntimeError((proc.stderr or proc.stdout).strip())
-    return json.loads(proc.stdout)
+        if _is_kite_auth_error(combined):
+            raise KiteAuthError(combined)
+        raise RuntimeError(combined)
+    parsed = json.loads(raw_out) if raw_out else {}
+    if isinstance(parsed, dict) and parsed.get("ok") is False:
+        if _is_kite_auth_error(json.dumps(parsed)):
+            raise KiteAuthError(str(parsed))
+        raise RuntimeError(str(parsed))
+    return parsed
+
+
+def verify_kite_session():
+    run_kite(["market", "quote", "NSE:RELIANCE"])
 
 
 def get_local_vol_baselines(symbol):
@@ -49,9 +92,9 @@ def get_local_vol_baselines(symbol):
     if not csv_path.exists():
         return None, None
     df = pd.read_csv(csv_path)
-    if len(df) < 50:
+    if len(df) < 20:
         return None, None
-    vol50 = float(df["volume"].tail(50).mean())
+    vol50 = float(df["volume"].tail(50).mean()) if len(df) >= 50 else None
     vol_med20 = float(df["volume"].tail(20).median())
     return vol50, vol_med20
 
@@ -80,26 +123,38 @@ def fetch_yf_live_and_baselines(symbol):
     return opn, ltp, high, low, vol, vol50, vol_med20, bar_date
 
 
-def classify_breakout(opn, ltp, high, low, pivot, vol, vol_med20):
+def classify_v9_315_gate(ltp, high, low, pivot, mech_sl, vol, vol_med20):
     rng_pct = ((ltp - low) / (high - low) * 100.0) if high > low else 50.0
     vol_pct_m20 = (vol / vol_med20 * 100.0) if (vol_med20 and vol_med20 > 0) else 0.0
-    gap_pct = ((opn - pivot) / pivot * 100.0) if pivot > 0 else 0.0
+    chase_pct = ((ltp - pivot) / pivot * 100.0) if pivot > 0 else 999.0
+    eff_risk_pct = ((ltp - mech_sl) / ltp * 100.0) if (ltp > 0 and mech_sl > 0) else 999.0
 
-    if pivot <= 0:
-        return "WATCHLIST", rng_pct, vol_pct_m20, gap_pct, "Manual check — no stored pivot in state.json."
-    if high < pivot:
-        return "NOT TRIGGERED", rng_pct, vol_pct_m20, gap_pct, "Still inside handle — watch Pivot for manual entry."
+    passed = (
+        pivot > 0
+        and vol > 0
+        and (ltp > pivot)
+        and (rng_pct >= BO_CR_MIN_PCT)
+        and (vol_pct_m20 >= BO_VOL_MIN_PCT)
+        and (chase_pct <= BO_MAX_CHASE_PCT)
+        and (eff_risk_pct <= MAX_EFF_RISK_PCT)
+    )
+    if passed:
+        return "EXECUTE BUY", rng_pct, vol_pct_m20, chase_pct, eff_risk_pct, "All 4 binary gates PASS — place order (3:15–3:25 PM) after X news veto."
+
+    reasons = []
     if vol == 0:
-        return "MARKET CLOSED", rng_pct, 0.0, gap_pct, "Live volume is 0 (weekend or after-hours quote)."
-    if gap_pct > GAP_CHASE_PCT and ltp >= pivot:
-        return "GAP CHASE", rng_pct, vol_pct_m20, gap_pct, f"Opened +{gap_pct:.1f}% above Pivot — DO NOT CHASE; wait pullback <=1.5%."
-    if ltp >= pivot and vol_pct_m20 >= 140.0 and rng_pct >= 60.0:
-        return "STRONG BREAKOUT", rng_pct, vol_pct_m20, gap_pct, "Valid expansion — hold conviction and respect Mechanical SL."
-    if ltp >= pivot and vol_pct_m20 >= 100.0 and rng_pct >= 50.0:
-        return "MODERATE", rng_pct, vol_pct_m20, gap_pct, "Valid breakout — maintain strict Mechanical SL."
-    if vol_pct_m20 >= 120.0:
-        return "HIGH-VOL SQUAT", rng_pct, vol_pct_m20, gap_pct, "Heavy overhead supply — NO NEW ENTRY; keep strict Mechanical SL if holding."
-    return "WEAK (Low Vol Squat)", rng_pct, vol_pct_m20, gap_pct, "SHORT-LEASH RULE: Do not buy squat. Never widen to ATR."
+        reasons.append("vol=0")
+    if ltp <= pivot:
+        reasons.append("ltp<=pivot")
+    if rng_pct < BO_CR_MIN_PCT:
+        reasons.append(f"cr={rng_pct:.0f}%<{BO_CR_MIN_PCT:.0f}%")
+    if vol_pct_m20 < BO_VOL_MIN_PCT:
+        reasons.append(f"vol={vol_pct_m20:.0f}%<{BO_VOL_MIN_PCT:.0f}%")
+    if chase_pct > BO_MAX_CHASE_PCT:
+        reasons.append(f"chase=+{chase_pct:.1f}%>{BO_MAX_CHASE_PCT:.0f}%")
+    if eff_risk_pct > MAX_EFF_RISK_PCT:
+        reasons.append(f"risk={eff_risk_pct:.1f}%>{MAX_EFF_RISK_PCT:.1f}%")
+    return "NO ACTION", rng_pct, vol_pct_m20, chase_pct, eff_risk_pct, "Gate fail: " + ", ".join(reasons)
 
 
 def send_telegram(msg):
@@ -116,9 +171,9 @@ def send_telegram(msg):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="3:15 PM Live Squat & Low-Volume Breakout Monitor (v8)")
+    parser = argparse.ArgumentParser(description="3:15 PM Binary Close Gate Monitor (Universal v9)")
     parser.add_argument("--source", choices=["yfinance", "kite"], default="yfinance", help="Data source (default: yfinance)")
-    parser.add_argument("--symbols", type=str, default="", help="Optional comma-separated symbols e.g. SAILIFE,PGIL")
+    parser.add_argument("--symbols", type=str, default="", help="Optional comma-separated symbols e.g. SAILIFE,AETHER")
     parser.add_argument("--skip-telegram", action="store_true", help="Skip Telegram notification")
     args = parser.parse_args()
 
@@ -130,42 +185,49 @@ def main():
     targets = {}
     if args.symbols.strip():
         for s in [x.strip().upper() for x in args.symbols.split(",") if x.strip()]:
-            targets[s] = state_map.get(s, {"pivot": 0.0, "mech_sl": 0.0, "status": "MANUAL", "grade": "A"})
+            targets[s] = state_map.get(s, {"pivot": 0.0, "mech_sl": 0.0, "status": "ARMED", "size_mult": 1.0, "size_label": "1.0x FULL"})
     else:
         for s, st in state_map.items():
-            # Skip auto-skipped IN_HANDLE symbols so staff isn't alerted on Earnings/Stacked-Flag handles
-            if st.get("status") == "IN_HANDLE" and st.get("grade") == "SKIP":
-                continue
-            if st.get("status") in ("IN_HANDLE", "BREAKOUT_ACTIVE"):
+            if st.get("status") in ("ARMED", "IN_HANDLE"):
                 targets[s] = st
 
     now_str = now_ist_str()
     rows = []
 
+    if args.source == "kite":
+        try:
+            verify_kite_session()
+        except KiteAuthError as e:
+            msg = f"⛔ 3:15 PM Binary Gate ABORTED ({now_str}): Kite CLI session expired. Run `kite auth login`. ({e})"
+            print("\n" + msg)
+            if not args.skip_telegram:
+                send_telegram(msg)
+            sys.exit(2)
+
     if not targets:
-        print(f"\n[{now_str}] No active Grade A/B IN_HANDLE / BREAKOUT_ACTIVE symbols in state.json.")
+        print(f"\n[{now_str}] NO ACTION — 0 ARMED symbols in state.json.")
         payload = {
-            "meta": {"generated_at": now_str, "source": args.source.upper(), "checked_count": 0},
+            "meta": {"generated_at": now_str, "source": args.source.upper(), "checked_count": 0, "version": "v9"},
             "results": [],
         }
         DOCS_SQUAT_JSON.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return
 
-    print(f"\n=== 3:15 PM LIVE SQUAT & VOLUME MONITOR v8 ({now_str} | {args.source.upper()}) ===")
-    print("=" * 124)
-    print(f"{'GRD':<4} {'SYMBOL':<11} {'LTP':>8} {'PIVOT':>8} {'HIGH':>8} {'GAP%':>6} {'RNG%':>6} {'VOL/M20':>8} {'VERDICT'}")
-    print("-" * 124)
+    print(f"\n=== 3:15 PM BINARY CLOSE GATE v9 ({now_str} | {args.source.upper()}) ===")
+    print("=" * 118)
+    print(f"{'SIZE':<10} {'SYMBOL':<11} {'LTP':>8} {'PIVOT':>8} {'MECH SL':>8} {'RNG%':>6} {'VOL/M20':>8} {'CHASE%':>7} {'RISK%':>6} {'VERDICT'}")
+    print("-" * 118)
 
     alerts = []
     for sym, st in targets.items():
         try:
             pivot = float(st.get("pivot", 0.0))
             mech_sl = float(st.get("mech_sl", 0.0))
-            grade = st.get("grade", "A")
+            size_mult = float(st.get("size_mult", 1.0))
+            size_label = st.get("size_label", "1.0x FULL" if size_mult >= 0.99 else "0.5x HALF")
+
             if args.source == "yfinance":
                 opn, ltp, high, low, vol, vol50, vol_med20, bar_date = fetch_yf_live_and_baselines(sym)
-                if not vol50 and st.get("vol50"):
-                    vol50 = float(st["vol50"])
                 if not vol_med20 and st.get("vol_med20"):
                     vol_med20 = float(st["vol_med20"])
             else:
@@ -178,29 +240,25 @@ def main():
                 low = float(ohlc.get("low", ltp))
                 vol = float(q.get("volume", 0.0))
                 bar_date = datetime.now(IST).strftime("%Y-%m-%d")
-                vol50, vol_med20 = get_local_vol_baselines(sym)
-                if not vol50 and st.get("vol50"):
-                    vol50 = float(st["vol50"])
+                _, vol_med20 = get_local_vol_baselines(sym)
                 if not vol_med20 and st.get("vol_med20"):
                     vol_med20 = float(st["vol_med20"])
                 time.sleep(0.35)
 
-            distorted = bool(vol50 and vol_med20 and (vol50 / vol_med20 >= 2.0))
-            verdict, rng_pct, vol_pct_m20, gap_pct, action = classify_breakout(opn, ltp, high, low, pivot, vol, vol_med20)
-            if grade == "B" and verdict in ("STRONG BREAKOUT", "MODERATE"):
-                action = f"[GRADE B — OWNER CALL] {action}"
-
-            print(
-                f"{grade:<4} {sym:<11} {ltp:>8.2f} {pivot:>8.2f} {high:>8.2f} "
-                f"{gap_pct:>+5.1f}% {rng_pct:>5.1f}% {vol_pct_m20:>7.1f}% {verdict}"
+            verdict, rng_pct, vol_pct_m20, chase_pct, eff_risk_pct, action = classify_v9_315_gate(
+                ltp, high, low, pivot, mech_sl, vol, vol_med20
             )
-            print(f"   -> Action: {action}")
+            print(
+                f"{size_label:<10} {sym:<11} {ltp:>8.2f} {pivot:>8.2f} {mech_sl:>8.2f} "
+                f"{rng_pct:>5.1f}% {vol_pct_m20:>7.1f}% {chase_pct:>+6.1f}% {eff_risk_pct:>5.1f}% {verdict}"
+            )
+            print(f"   -> {action}")
 
             rows.append({
                 "symbol": sym,
-                "grade": grade,
-                "caution_flags": st.get("caution_flags", []),
-                "status": st.get("status", "IN_HANDLE"),
+                "size_mult": size_mult,
+                "size_label": size_label,
+                "flags": st.get("flags", []),
                 "bar_date": bar_date,
                 "open": round(opn, 2),
                 "ltp": round(ltp, 2),
@@ -208,34 +266,41 @@ def main():
                 "mech_sl": round(mech_sl, 2),
                 "high": round(high, 2),
                 "low": round(low, 2),
-                "gap_pct": round(gap_pct, 2),
                 "rng_pct": round(rng_pct, 1),
                 "vol_pct_m20": round(vol_pct_m20, 1),
-                "vol_distorted": distorted,
+                "chase_pct": round(chase_pct, 2),
+                "eff_risk_pct": round(eff_risk_pct, 2),
                 "verdict": verdict,
                 "action": action,
             })
 
-            if verdict in ("STRONG BREAKOUT", "MODERATE", "GAP CHASE", "HIGH-VOL SQUAT", "WEAK (Low Vol Squat)"):
-                g_tag = "🟢A" if grade == "A" else ("🟡B" if grade == "B" else "🔴SKIP")
+            if verdict == "EXECUTE BUY":
                 alerts.append(
-                    f"• [{g_tag}] {sym}: {verdict} | LTP {ltp:.2f} vs Piv {pivot:.2f} | Gap {gap_pct:+.1f}% | Vol/M20 {vol_pct_m20:.0f}% | Rng {rng_pct:.0f}%"
+                    f"🟢 EXECUTE BUY ({size_label}) · {sym}\n"
+                    f"  LTP {ltp:.2f} (Piv {pivot:.2f}, {chase_pct:+.1f}%) | SL {mech_sl:.2f} (-{eff_risk_pct:.1f}%) | Vol/M20 {vol_pct_m20:.0f}% | CR {rng_pct:.0f}%"
                 )
+        except KiteAuthError as e:
+            msg = f"⛔ 3:15 PM Binary Gate ABORTED ({now_str}): Kite session expired at {sym}. Run `kite auth login`."
+            print("\n" + msg)
+            if not args.skip_telegram:
+                send_telegram(msg)
+            sys.exit(2)
         except Exception as e:
             print(f"{sym:<11} [ERROR] {e}")
 
-    print("=" * 124 + "\n")
+    print("=" * 118 + "\n")
 
     payload = {
-        "meta": {"generated_at": now_str, "source": args.source.upper(), "checked_count": len(rows)},
+        "meta": {"generated_at": now_str, "source": args.source.upper(), "checked_count": len(rows), "version": "v9"},
         "results": rows,
     }
     DOCS_SQUAT_JSON.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     if not args.skip_telegram and alerts and TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
-        msg = f"3:15 PM Squat Check v8 ({now_str}):\n" + "\n".join(alerts)
+        msg = f"3:15 PM Binary Gate v9 ({now_str}):\n\n" + "\n".join(alerts)
+        msg += "\n\nRun 10s X Veto check before placing order."
         if DASHBOARD_URL:
-            msg += f"\n\nOpen Desk: {DASHBOARD_URL}"
+            msg += f"\nOpen Desk: {DASHBOARD_URL}"
         send_telegram(msg)
 
 

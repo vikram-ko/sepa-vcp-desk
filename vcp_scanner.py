@@ -29,46 +29,48 @@ except ImportError:
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-# ==================== USER CONFIGURATION (UNIVERSAL v8 PARITY) ====================
-STOP_ENGINE = "Mechanical"     # "Mechanical" or "ATR"
+# ==================== USER CONFIGURATION (UNIVERSAL v9 ZERO-INTERPRETATION) ====================
+STOP_ENGINE = "Mechanical"     # Single stop only — Mechanical SL
 
-# Core Pine v8 Inputs (2-Tier Hybrid: Hard Trap Guards + Traffic-Light Grading)
-ATR_THRESH_PCT = 60.0          # ta.sma(tr, 5) / ta.sma(tr, 20) <= 60%
-VOL_MED20_THRESH_PCT = 80.0    # volume / ta.median(volume, 20) <= 80%
+ATR_THRESH_PCT = 60.0
+VOL_MED20_THRESH_PCT = 80.0
 REQ_SMA200_UP = True
 ALLOW_IPO = True
-MARKET_FILTER = False          # Matches Pine input.bool(false)
+MARKET_FILTER = False          # Require Midcap 150 > 50 SMA (default False: display telemetry)
+SMALLCAP_FILTER = False        # Require Smallcap 250 > 50 SMA (default False: display telemetry)
 
-# Tier-1 Hard Trap Guards
-MIN_ABOVE_52W_LOW_PCT = 25.0   # Prior Stage 2 advance (bypassed in IPO mode)
-MAX_EXT_50_PCT = 25.0          # Hard block parabolic >25% above 50 SMA
-WARN_EXT_50_PCT = 15.0         # Grade B caution 15%-25% above 50 SMA
-MIN_BASE_POS_PCT = 55.0        # Pivot in upper half of 30d range
-MIN_RSI14 = 50.0               # Constructive momentum floor
-EMA20_TOL_PCT = 1.0            # Close >= 20 EMA * (1 - 1.0%)
-MIN_ATR14_PCT = 1.2            # Dead / merger-arb / circuit floor
-MAX_ATR14_PCT = 7.5            # Operator / wild volatility cap
-MAX_FLAT_BARS_10 = 1           # Max near-zero-range (<0.25%) bars in 10d
+MIN_ABOVE_52W_LOW_PCT = 25.0
+MAX_EXT_50_PCT = 25.0
+WARN_EXT_50_PCT = 15.0
+MIN_BASE_POS_PCT = 55.0
+MIN_RSI14 = 50.0
+EMA20_TOL_PCT = 1.0
+MIN_ATR14_PCT = 1.2
+MAX_ATR14_PCT = 7.5
+MAX_FLAT_BARS_10 = 1
 
-# Overhang, Supply & Liquidity (20d Median Turnover = Rs 10 Cr)
 MAX_OFF_52W_PCT = 25.0
-DIST_VOL_MULT_PCT = 200.0      # Red dump >= 200% of 20d median vol
-CHURN_VOL_MULT_PCT = 250.0     # Churning climax >= 250% Med20 & CR < 30%
-MAX_DIST_DAYS = 0
+DIST_DROP_PCT = 1.5
+DIST_CR_MAX_PCT = 45.0
+DIST_VOL_MULT_PCT = 200.0
+CHURN_VOL_MULT_PCT = 300.0
+CHURN_CR_MAX_PCT = 25.0
+MAX_HANDLE_DIST_5 = 0
+MAX_DIST_DAYS_20 = 2
 MIN_PRICE_RS = 50.0
-MIN_TURNOVER_RS = 10.0 * 1e7   # Rs 10 Cr 20-day median daily turnover
+MIN_TURNOVER_RS = 10.0 * 1e7   # Rs 10 Cr 20d median turnover
 
-# Risk, Exits & Breakout Quality
 MAX_RISK_PCT = 7.5
-WARN_RISK_PCT = 5.5            # Grade B wide stop 5.5%-7.5%
-ATR_BUFFER_MULT = 0.5
-VOL_SURGE_MIN_PCT = 140.0      # Breakout volume surge vs 20d median
-MIN_CR_PCT = 50.0
-GAP_CHASE_PCT = 2.5            # Grade B opening gap chase warning
-MAX_HANDLE_BARS = 15           # State 1 ghost-handle max age
+MAX_HANDLE_BARS = 15
 TIME_STOP_SMART = 15
 TIME_STOP_HARD = 30
 EXIT_50SMA_RUNNER = True
+
+# 3:15 PM Confirmed Close Entry Gates
+BO_VOL_MIN_PCT = 100.0
+BO_CR_MIN_PCT = 50.0
+BO_MAX_CHASE_PCT = 4.0
+MAX_EFF_RISK_PCT = 7.5
 
 EARNINGS_KEYWORDS = [
     "board meeting", "financial results", "unaudited financial",
@@ -361,17 +363,55 @@ def fetch_yf_batch(symbols, period="2y"):
 
 
 # ==================== DATA SOURCE 2: KITE CLI (OPTIONAL LOCAL PC) ====================
+KITE_AUTH_SIGNATURES = (
+    "session expired",
+    "kite auth login",
+    "tokenexception",
+    "invalid api_key",
+    "access_token",
+    "not logged in",
+    "unauthorized",
+    "auth required",
+)
+
+
+class KiteAuthError(RuntimeError):
+    """Raised immediately when Kite CLI session is expired or unauthenticated."""
+
+
+def _is_kite_auth_error(text):
+    low = str(text or "").lower()
+    return any(sig in low for sig in KITE_AUTH_SIGNATURES)
+
+
 def run_kite(args, retries=2):
     cmd = ["kite", "--json"] + args
     for attempt in range(retries + 1):
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+        except FileNotFoundError as exc:
+            raise KiteAuthError("`kite` CLI executable not found in PATH.") from exc
+        raw_out = (proc.stdout or "").strip()
+        raw_err = (proc.stderr or "").strip()
+        combined = f"{raw_err}\n{raw_out}".strip()
         if proc.returncode == 0:
-            return json.loads(proc.stdout)
-        err = (proc.stderr or proc.stdout).strip()
-        if ("429" in err or "Too Many" in err or "rate" in err.lower()) and attempt < retries:
+            parsed = json.loads(raw_out) if raw_out else {}
+            if isinstance(parsed, dict) and parsed.get("ok") is False:
+                if _is_kite_auth_error(json.dumps(parsed)):
+                    raise KiteAuthError(f"Kite CLI session invalid: {parsed}")
+                raise RuntimeError(f"Kite CLI error ({' '.join(args)}): {parsed}")
+            return parsed
+        if _is_kite_auth_error(combined):
+            raise KiteAuthError(f"Kite CLI session expired ({' '.join(args)}): {combined}")
+        if ("429" in combined or "Too Many" in combined or "rate" in combined.lower()) and attempt < retries:
             time.sleep(2.0 * (attempt + 1))
             continue
-        raise RuntimeError(f"Kite CLI failed ({' '.join(args)}): {err}")
+        raise RuntimeError(f"Kite CLI failed ({' '.join(args)}): {combined}")
+
+
+def verify_kite_session():
+    """Fail-fast pre-flight auth check (<1s) so an expired session never loops 744 times."""
+    run_kite(["market", "quote", "NSE:RELIANCE"], retries=0)
 
 
 def get_token(exchange_symbol, tokens_cache):
@@ -673,30 +713,23 @@ def send_telegram(message):
         print(f"[WARN] Telegram alert failed: {e}")
 
 
-# ==================== GRADE & PLAYBOOK HELPER (v8) ====================
-def compute_v8_grade(caution_flags, hard_skip_flags):
-    """Tier-2 Traffic-Light Grade: A (Clean), B (1 Caution Flag), SKIP (Hard Skip or 2+ Flags)."""
-    c_flags = list(dict.fromkeys(caution_flags))
-    h_flags = list(dict.fromkeys(hard_skip_flags))
-    if h_flags or len(c_flags) >= 2:
-        if "EARNINGS_MTG" in h_flags:
-            cue = "NO NEW ENTRY — Upcoming Board Meeting / Financial Results filing detected."
-        elif "SQUAT_BO" in h_flags:
-            cue = "NO NEW ENTRY — Breakout squatted / closed weak; wait reclaim of high."
-        else:
-            cue = f"SKIP — Stacked caution flags ({' + '.join(c_flags)})."
-        return "SKIP", 1, cue
-    if len(c_flags) == 1:
-        f = c_flags[0]
-        cues = {
-            "EXTENDED": "Owner call (Grade B): 50% size, tighter SL, book faster at 1.5R–2R.",
-            "50D_VOL_SKEW": "Owner call (Grade B): Skip intraday poke; wait for 3:15 PM close & >=150% Med20 vol.",
-            "WIDE_STOP": "Owner call (Grade B): 50% size or wait for tighter inner pivot.",
-            "GAP_CHASE": "Owner call (Grade B): Never chase open; wait pullback <=1.5% above pivot.",
-            "CORP_ACT_CHK": "Owner call (Grade B): Verify split/bonus price adjustment before order.",
-        }
-        return "B", 2, cues.get(f, "Owner call (Grade B): Review caution flag before entry.")
-    return "A", 3, "Clean VCP (Grade A): Eligible for standard execution on trigger."
+# ==================== UNIVERSAL v9 BINARY SIZING HELPER ====================
+def compute_v9_size_mult(ext_50, vol_distorted, left_supply_flag, corp_action_chk, has_earnings_flag):
+    """Zero-interpretation sizing: 0 flags = 1.0x, 1 flag = 0.5x, 2+ flags or earnings/corp glitch = 0.0x (BLOCK)."""
+    if has_earnings_flag or corp_action_chk:
+        return 0.0, [], "BLOCKED"
+    flags = []
+    if left_supply_flag:
+        flags.append("LEFT_SUPPLY")
+    if ext_50 > WARN_EXT_50_PCT:
+        flags.append("EXT>15%")
+    if vol_distorted:
+        flags.append("50D_SKEW")
+    if len(flags) >= 2:
+        return 0.0, flags, "BLOCKED"
+    if len(flags) == 1:
+        return 0.5, flags, "0.5x HALF"
+    return 1.0, flags, "1.0x FULL"
 
 
 def has_earnings_filing(filings):
@@ -707,12 +740,13 @@ def has_earnings_filing(filings):
     return False
 
 
-# ==================== PINE UNIVERSAL v8 BAR-BY-BAR REPLAY ====================
-def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map, midcap_ok_map):
+# ==================== UNIVERSAL v9 BAR-BY-BAR REPLAY ====================
+def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map, midcap_ok_map, smallcap_ok_map=None):
     min_bars = 60 if ALLOW_IPO else 220
     if df is None or len(df) < min_bars:
         return None, None
 
+    smallcap_ok_map = smallcap_ok_map or {}
     df = df.copy().reset_index(drop=True)
     n = len(df)
     dates_str = df["date"].dt.strftime("%Y-%m-%d").tolist()
@@ -723,7 +757,6 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
     low = df["low"].to_numpy(dtype=float)
     vol = df["volume"].to_numpy(dtype=float)
 
-    # Moving averages & RSI
     sma50_s = df["close"].rolling(50).mean()
     sma200_s = df["close"].rolling(200).mean()
     ema20_s = df["close"].ewm(span=20, adjust=False).mean()
@@ -733,9 +766,7 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
     sma200_20ago = sma200_s.shift(20).fillna(0.0).to_numpy(dtype=float)
     ema20 = ema20_s.to_numpy(dtype=float)
     rsi14 = compute_rsi(df["close"], 14).to_numpy(dtype=float)
-    prior4_low_close = df["close"].shift(1).rolling(4).min().fillna(0.0).to_numpy(dtype=float)
 
-    # ATR Contraction & Circuit/Flat-Bar Volatility Band
     tr_s = compute_tr(df)
     atr5 = tr_s.rolling(5).mean().to_numpy(dtype=float)
     atr20 = tr_s.rolling(20).mean().to_numpy(dtype=float)
@@ -744,12 +775,10 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
     is_flat_bar = np.where(close > 0, ((high - low) / np.where(close > 0, close, 1.0)) < 0.0025, True)
     flat_count_10 = pd.Series(is_flat_bar.astype(float)).rolling(10).sum().fillna(0.0).to_numpy(dtype=float)
 
-    # Volume Dry-Up (20d Median) & 20d Median Turnover Liquidity
     vol50 = df["volume"].rolling(50).mean().to_numpy(dtype=float)
     vol_med20 = df["volume"].rolling(20).median().to_numpy(dtype=float)
     med20_turnover = (df["close"] * df["volume"]).rolling(20).median().to_numpy(dtype=float)
 
-    # Rolling 5-bar Pivot/SL, 30-bar Base Range, 52W High & 52W Low
     g_pivot = df["high"].rolling(5).max().to_numpy(dtype=float)
     g_sl = df["low"].rolling(5).min().to_numpy(dtype=float)
     high_30 = df["high"].rolling(30).max().to_numpy(dtype=float)
@@ -757,12 +786,12 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
     high_252 = df["high"].rolling(252, min_periods=252).max()
     high_50 = df["high"].rolling(50, min_periods=50).max()
     high_52w = high_252.fillna(high_50).to_numpy(dtype=float)
-    low_252 = df["low"].rolling(252, min_periods=252).min().to_numpy(dtype=float)
+    low_252 = df["low"].rolling(252, min_periods=252).min()
+    low_50 = df["low"].rolling(50, min_periods=50).min()
+    low_52w = low_252.fillna(low_50).to_numpy(dtype=float)
 
-    # Closing Range %, Vol Ratios, Med20 Distribution/Churning & Corporate Action Sanity Check
     rng = high - low
     cr_pct = np.where(rng > 0, ((close - low) / np.where(rng > 0, rng, 1.0)) * 100.0, 50.0)
-    vol_ratio_50 = np.where((vol50 > 0) & (~np.isnan(vol50)), (vol / vol50) * 100.0, np.nan)
     vol_ratio_m20 = np.where((vol_med20 > 0) & (~np.isnan(vol_med20)), (vol / vol_med20) * 100.0, np.nan)
 
     prev_close = np.roll(close, 1)
@@ -771,140 +800,117 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
     abs_ret_1d[0] = 0.0
     max_abs_ret_10 = pd.Series(abs_ret_1d).rolling(10, min_periods=1).max().to_numpy(dtype=float)
 
-    is_red_dump = (close < open_p) & (close < prev_close) & (cr_pct < 50.0) & (vol_ratio_m20 >= DIST_VOL_MULT_PCT)
-    is_churn_bar = (cr_pct < 30.0) & (vol_ratio_m20 >= CHURN_VOL_MULT_PCT)
+    dist_drop_mult = 1.0 - (DIST_DROP_PCT / 100.0)
+    is_red_dump = (close < open_p) & (close <= prev_close * dist_drop_mult) & (cr_pct < DIST_CR_MAX_PCT) & (vol_ratio_m20 >= DIST_VOL_MULT_PCT)
+    is_churn_bar = (cr_pct < CHURN_CR_MAX_PCT) & (vol_ratio_m20 >= CHURN_VOL_MULT_PCT)
     is_dist = is_red_dump | is_churn_bar
-    dist_count = pd.Series(is_dist.astype(float)).rolling(20).sum().to_numpy(dtype=float)
+    dist_count_5 = pd.Series(is_dist.astype(float)).rolling(5).sum().to_numpy(dtype=float)
+    dist_count_20 = pd.Series(is_dist.astype(float)).rolling(20).sum().to_numpy(dtype=float)
 
-    # 60-day Stock Return
     c_60ago = df["close"].shift(60).to_numpy(dtype=float)
     stock_ret = np.where((c_60ago > 0) & (~np.isnan(c_60ago)), (close - c_60ago) / c_60ago, np.nan)
 
-    # Align Benchmark Returns & Market Filter by Date
     bench_ret = np.full(n, np.nan, dtype=float)
     mkt_ok = np.ones(n, dtype=bool)
+    sml_ok = np.ones(n, dtype=bool)
     last_br = np.nan
     last_mk = True
+    last_sm = True
     for i, ds in enumerate(dates_str):
         if ds in nifty_ret_map:
             last_br = nifty_ret_map[ds]
         if ds in midcap_ok_map:
             last_mk = midcap_ok_map[ds]
+        if ds in smallcap_ok_map:
+            last_sm = smallcap_ok_map[ds]
         bench_ret[i] = last_br
         mkt_ok[i] = last_mk
+        sml_ok[i] = last_sm
 
-    # ---------------- BAR-BY-BAR STATE MACHINE (EXACT PINE v8 SECTION 3 & 4) ----------------
     state = 0
     active_pivot = np.nan
     active_sl = np.nan
-    active_sl_atr = np.nan
     pivot_bar = -1
     entry_bar = -1
     setup_date = ""
-    breakout_date = ""
-    breakout_quality = "IN HANDLE"
-    locked_bo_gap = 0.0
-    locked_bo_squat = False
-
+    entry_date = ""
+    locked_size_mult = 1.0
+    locked_flags = []
     fixed_t1 = np.nan
     fixed_t2 = np.nan
-
-    last_c_setup = False
     ema20_mult = 1.0 - (EMA20_TOL_PCT / 100.0)
 
     for i in range(n):
-        c_i, o_i, h_i, l_i = close[i], open_p[i], high[i], low[i]
+        c_i, h_i, l_i = close[i], high[i], low[i]
         s50, s200 = sma50[i], sma200[i]
 
-        # Rule 1: Trend + Prior Stage 2 Advance (>=25% above 52W Low)
         is_young_ipo = ALLOW_IPO and np.isnan(s200) and (not np.isnan(s50))
         if is_young_ipo:
             s50_prev = sma50_10ago[i] if not np.isnan(sma50_10ago[i]) else s50
             c_trend = (c_i > s50) and (s50 > s50_prev) and (c_i > MIN_PRICE_RS)
         elif (not np.isnan(s200)) and (not np.isnan(s50)):
             s200_up = (s200 > sma200_20ago[i]) if REQ_SMA200_UP else True
-            l252 = low_252[i]
-            above_low_pct = ((c_i - l252) / l252) * 100.0 if ((not np.isnan(l252)) and l252 > 0) else 0.0
-            c_off_low = above_low_pct >= MIN_ABOVE_52W_LOW_PCT
-            c_trend = (c_i > s50) and (c_i > s200) and (s50 > s200) and s200_up and c_off_low and (c_i > MIN_PRICE_RS)
+            l52 = low_52w[i]
+            above_low_pct = ((c_i - l52) / l52) * 100.0 if ((not np.isnan(l52)) and l52 > 0) else 0.0
+            c_trend = (c_i > s50) and (c_i > s200) and (s50 > s200) and s200_up and (above_low_pct >= MIN_ABOVE_52W_LOW_PCT) and (c_i > MIN_PRICE_RS)
         else:
             c_trend = False
 
-        # Rule 2: ATR Contraction + Circuit/Flat-Bar Volatility Band
         if (not np.isnan(atr5[i])) and (not np.isnan(atr20[i])) and atr20[i] > 0 and (not np.isnan(atr14_pct[i])):
             atr_ratio_i = (atr5[i] / atr20[i]) * 100.0
-            c_vol_band = (flat_count_10[i] <= MAX_FLAT_BARS_10) and (atr14_pct[i] >= MIN_ATR14_PCT) and (atr14_pct[i] <= MAX_ATR14_PCT)
-            c_vci = (atr_ratio_i <= ATR_THRESH_PCT) and c_vol_band
+            c_vci = (atr_ratio_i <= ATR_THRESH_PCT) and (flat_count_10[i] <= MAX_FLAT_BARS_10) and (atr14_pct[i] >= MIN_ATR14_PCT) and (atr14_pct[i] <= MAX_ATR14_PCT)
         else:
             c_vci = False
 
-        # Rule 3: Vol Dry-Up vs 20d Median + Rs 10 Cr 20d Median Turnover
         vrm_i = vol_ratio_m20[i]
         m20_turn_i = med20_turnover[i]
-        c_liq = (not np.isnan(m20_turn_i)) and (m20_turn_i >= MIN_TURNOVER_RS)
-        c_vdu = (not np.isnan(vrm_i)) and (vrm_i <= VOL_MED20_THRESH_PCT) and c_liq
+        c_vdu = (not np.isnan(vrm_i)) and (vrm_i <= VOL_MED20_THRESH_PCT) and (not np.isnan(m20_turn_i)) and (m20_turn_i >= MIN_TURNOVER_RS)
 
-        # Rule 4: Short-Term Constructive Posture (20 EMA, RSI >= 50, No fresh 5d closing low)
         e20_i = ema20[i]
         r14_i = rsi14[i]
-        c_posture = (
-            (not np.isnan(e20_i))
-            and (not np.isnan(r14_i))
-            and (c_i >= e20_i * ema20_mult)
-            and (r14_i >= MIN_RSI14)
-            and (c_i >= prior4_low_close[i])
-        )
+        c_posture = (not np.isnan(e20_i)) and (not np.isnan(r14_i)) and (c_i >= e20_i * ema20_mult) and (r14_i >= MIN_RSI14)
 
-        # Rule 5: Upper-Base Handle Location (>= 55% of 30d range)
-        gp, gsl, a14 = g_pivot[i], g_sl[i], atr14[i]
+        gp, gsl = g_pivot[i], g_sl[i]
         h30, l30 = high_30[i], low_30[i]
-        if (not np.isnan(gp)) and (not np.isnan(h30)) and (not np.isnan(l30)) and (h30 > l30):
-            base_pos_i = ((gp - l30) / (h30 - l30)) * 100.0
-        else:
-            base_pos_i = 50.0
+        base_pos_i = ((gp - l30) / (h30 - l30)) * 100.0 if ((not np.isnan(gp)) and (not np.isnan(h30)) and (not np.isnan(l30)) and (h30 > l30)) else 50.0
         c_base_loc = base_pos_i >= MIN_BASE_POS_PCT
 
-        # Rule 6: Not Parabolic (<= 25% above 50 SMA)
         ext50_i = ((c_i / s50) - 1.0) * 100.0 if ((not np.isnan(s50)) and s50 > 0) else 999.0
         c_not_parabolic = ext50_i <= MAX_EXT_50_PCT
-
-        # Rule 7: RS vs NIFTY (60d) & Optional Market Filter
         c_rs = (not np.isnan(stock_ret[i])) and (not np.isnan(bench_ret[i])) and (stock_ret[i] > bench_ret[i])
         c_mkt = mkt_ok[i] if MARKET_FILTER else True
+        c_sml = sml_ok[i] if SMALLCAP_FILTER else True
 
-        # Rule 8: Overhang (52W High & 20d Med20 Distribution/Churning)
         h52 = high_52w[i]
         off_52w = ((h52 - c_i) / h52) * 100.0 if ((not np.isnan(h52)) and h52 > 0) else 999.0
         c_52w = off_52w <= MAX_OFF_52W_PCT
-        c_dist = (not np.isnan(dist_count[i])) and (dist_count[i] <= MAX_DIST_DAYS)
+        c_dist = (not np.isnan(dist_count_5[i])) and (not np.isnan(dist_count_20[i])) and (dist_count_5[i] <= MAX_HANDLE_DIST_5) and (dist_count_20[i] <= MAX_DIST_DAYS_20)
 
-        c_setup = (
-            c_trend and c_vci and c_vdu and c_rs and c_mkt
-            and c_52w and c_dist and c_posture and c_base_loc and c_not_parabolic
-        )
+        c_setup = c_trend and c_vci and c_vdu and c_rs and c_mkt and c_sml and c_52w and c_dist and c_posture and c_base_loc and c_not_parabolic
 
-        gsl_atr = gsl - (ATR_BUFFER_MULT * a14) if ((not np.isnan(gsl)) and (not np.isnan(a14))) else np.nan
         tmp_risk_pct = ((gp - gsl) / gp) * 100.0 if ((not np.isnan(gp)) and gp > 0) else 100.0
         valid_box = (not np.isnan(gsl)) and (gsl > 0) and (gp > gsl) and (tmp_risk_pct <= MAX_RISK_PCT)
 
-        if i == n - 1:
-            last_c_setup = bool(c_setup)
+        d5_i = int(dist_count_5[i]) if not np.isnan(dist_count_5[i]) else 0
+        d20_i = int(dist_count_20[i]) if not np.isnan(dist_count_20[i]) else 0
+        lsup_i = (d5_i == 0) and (1 <= d20_i <= MAX_DIST_DAYS_20)
+        vol50_i = float(vol50[i]) if not np.isnan(vol50[i]) else 0.0
+        vmed20_i = float(vol_med20[i]) if not np.isnan(vol_med20[i]) else 0.0
+        skew_i = (vol50_i / vmed20_i >= 2.0) if vmed20_i > 0 else False
+        corp_i = bool(max_abs_ret_10[i] > 22.0)
+        sz_mult_i, fl_i, _ = compute_v9_size_mult(ext50_i, skew_i, lsup_i, corp_i, False)
 
-        # Anchor from State 0
-        if c_setup and valid_box and (state == 0):
+        if c_setup and valid_box and (sz_mult_i > 0.0) and (state == 0):
             state = 1
             active_pivot = gp
             active_sl = gsl
-            active_sl_atr = gsl_atr
             pivot_bar = i
             setup_date = dates_str[i]
-            breakout_quality = "IN HANDLE"
-            locked_bo_gap = 0.0
-            locked_bo_squat = False
+            locked_size_mult = sz_mult_i
+            locked_flags = fl_i
 
-        # Dynamic Handle Tightening in State 1
         is_tighter = (
-            (state == 1) and c_setup and valid_box
+            (state == 1) and c_setup and valid_box and (sz_mult_i > 0.0)
             and (h_i <= active_pivot)
             and ((gp - gsl) < (active_pivot - active_sl))
             and (gsl >= active_sl)
@@ -912,69 +918,44 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
         if is_tighter:
             active_pivot = gp
             active_sl = gsl
-            active_sl_atr = gsl_atr
             pivot_bar = i
             setup_date = dates_str[i]
+            locked_size_mult = sz_mult_i
+            locked_flags = fl_i
 
-        # Second-Chance Re-Anchoring in State 2
-        if state == 2:
-            curr_1r = active_pivot + (active_pivot - active_sl)
-            curr_risk_pct = ((active_pivot - active_sl) / active_pivot) * 100.0
-            if ((i - entry_bar) > 5) and (h_i < curr_1r) and c_setup and valid_box and (tmp_risk_pct < curr_risk_pct):
-                state = 1
-                active_pivot = gp
-                active_sl = gsl
-                active_sl_atr = gsl_atr
-                pivot_bar = i
-                setup_date = dates_str[i]
-                breakout_quality = "IN HANDLE (RE-ANCHORED)"
-                locked_bo_gap = 0.0
-                locked_bo_squat = False
-
-        # Breakout Trigger (State 1 -> State 2)
-        is_breakout = (state == 1) and (h_i > active_pivot)
-        if is_breakout:
+        # 3:15 PM Confirmed Close Entry Gate (zero intraday wick traps)
+        chase_pct_i = ((c_i - active_pivot) / active_pivot) * 100.0 if (state == 1 and active_pivot > 0) else 999.0
+        eff_risk_i = ((c_i - active_sl) / c_i) * 100.0 if (state == 1 and c_i > 0) else 999.0
+        confirmed_entry_i = (
+            (state == 1)
+            and (c_i > active_pivot)
+            and (cr_pct[i] >= BO_CR_MIN_PCT)
+            and ((not np.isnan(vrm_i)) and vrm_i >= BO_VOL_MIN_PCT)
+            and (chase_pct_i <= BO_MAX_CHASE_PCT)
+            and (eff_risk_i <= MAX_EFF_RISK_PCT)
+        )
+        if confirmed_entry_i:
             locked_risk = active_pivot - active_sl
             fixed_t1 = active_pivot + (2.0 * locked_risk)
             fixed_t2 = active_pivot + (3.0 * locked_risk)
             entry_bar = i
-            breakout_date = dates_str[i]
+            entry_date = dates_str[i]
             state = 2
 
-            cr_i = cr_pct[i]
-            locked_bo_gap = ((o_i - active_pivot) / active_pivot) * 100.0 if active_pivot > 0 else 0.0
-            locked_bo_squat = bool((cr_i < 40.0) or (c_i < active_pivot))
-            vm_bo = vrm_i if not np.isnan(vrm_i) else 0.0
-            if vm_bo >= 100.0 and locked_bo_squat:
-                breakout_quality = "HIGH-VOL SQUAT"
-            elif vm_bo >= VOL_SURGE_MIN_PCT and cr_i >= MIN_CR_PCT and (not locked_bo_squat):
-                breakout_quality = "MASSIVE (Valid)"
-            elif vm_bo >= 100.0 and cr_i >= MIN_CR_PCT and (not locked_bo_squat):
-                breakout_quality = "GOOD (Standard)"
-            elif vm_bo >= 75.0 and (not locked_bo_squat):
-                breakout_quality = "BUILDING (Monitor)"
-            else:
-                breakout_quality = "WEAK / SQUAT"
-
-        # State Exits (Exact Pine v8 Section 4)
         lost_sma200 = (not np.isnan(s200)) and (c_i < s200)
         lost_sma50 = (not np.isnan(s50)) and (c_i < s50)
 
         if state == 2:
             days_in = i - entry_bar
-            is_smart_stop = (days_in >= TIME_STOP_SMART) and (c_i < active_pivot)
-            is_hard_stop = days_in >= TIME_STOP_HARD
-            if (l_i < active_sl) or lost_sma200 or is_smart_stop or is_hard_stop or (h_i >= fixed_t2):
+            if (l_i < active_sl) or lost_sma200 or ((days_in >= TIME_STOP_SMART) and (c_i < active_pivot)) or (days_in >= TIME_STOP_HARD) or (h_i >= fixed_t2):
                 state = 0
             elif h_i >= fixed_t1:
                 state = 3
                 active_sl = active_pivot
-
         elif state == 3:
             if (l_i < active_sl) or lost_sma200 or (EXIT_50SMA_RUNNER and lost_sma50) or (h_i >= fixed_t2):
                 state = 0
 
-        # Ghost-Handle Decay: invalidate State 1 on SL, >15 bars, 50 SMA loss, 200 SMA loss, or fresh distribution
         if state == 1:
             if (l_i < active_sl) or ((i - pivot_bar) > MAX_HANDLE_BARS) or lost_sma200 or lost_sma50 or bool(is_dist[i]):
                 state = 0
@@ -982,7 +963,6 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
     if state not in (1, 2):
         return None, None
 
-    # Final Metrics & Traffic-Light Grading on Latest Bar
     i = n - 1
     ltp = round(float(close[i]), 2)
     s50_last = float(sma50[i])
@@ -990,7 +970,6 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
     e20_last = float(ema20[i]) if not np.isnan(ema20[i]) else 0.0
     ext_50 = ((ltp / s50_last) - 1.0) * 100.0 if s50_last > 0 else 0.0
     atr_r_last = (atr5[i] / atr20[i]) * 100.0 if ((not np.isnan(atr20[i])) and atr20[i] > 0) else 0.0
-    vr50_last = float(vol_ratio_50[i]) if not np.isnan(vol_ratio_50[i]) else 0.0
     vmed20_last = float(vol_med20[i]) if not np.isnan(vol_med20[i]) else 0.0
     v50_last = float(vol50[i]) if not np.isnan(vol50[i]) else 0.0
     vr_m20_last = float(vol_ratio_m20[i]) if not np.isnan(vol_ratio_m20[i]) else 0.0
@@ -1000,59 +979,43 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
     cr_last = float(cr_pct[i])
     h30_l, l30_l = float(high_30[i]), float(low_30[i])
     base_pos_last = ((float(active_pivot) - l30_l) / (h30_l - l30_l)) * 100.0 if (h30_l > l30_l) else 50.0
+    d5_last = int(dist_count_5[i]) if not np.isnan(dist_count_5[i]) else 0
+    d20_last = int(dist_count_20[i]) if not np.isnan(dist_count_20[i]) else 0
+    left_supply_flag = bool((d5_last == 0) and (1 <= d20_last <= MAX_DIST_DAYS_20))
     corp_action_chk = bool(max_abs_ret_10[i] > 22.0)
-    weak_candle = bool((cr_last < 45.0) or (float(close[i]) < float(open_p[i]) * 0.985))
-    mom_weak = bool((float(close[i]) < e20_last) or (rsi_last < 50.0))
+
+    if state == 1:
+        size_mult, flags, size_label = compute_v9_size_mult(ext_50, vol_distorted, left_supply_flag, corp_action_chk, False)
+        if size_mult == 0.0:
+            return None, None
+    else:
+        size_mult = float(locked_size_mult)
+        flags = list(locked_flags)
+        size_label = "1.0x FULL" if size_mult >= 0.99 else "0.5x HALF"
 
     lock_piv = round(float(active_pivot), 2)
-    lock_msl = round(float(active_sl), 2)
-    lock_asl = round(float(active_sl_atr), 2) if not np.isnan(active_sl_atr) else lock_msl
-    act_sl = lock_msl if STOP_ENGINE == "Mechanical" else lock_asl
-    risk_sh = max(lock_piv - act_sl, 0.05)
+    lock_sl = round(float(active_sl), 2)
+    risk_sh = max(lock_piv - lock_sl, 0.05)
     risk_pct = round((risk_sh / lock_piv) * 100.0, 2)
     r1_lvl = round(lock_piv + risk_sh, 2)
     r2_lvl = round(lock_piv + 2.0 * risk_sh, 2)
+    chase_cap = round(lock_piv * (1.0 + BO_MAX_CHASE_PCT / 100.0), 2)
 
-    status_str = "IN_HANDLE" if state == 1 else "BREAKOUT_ACTIVE"
-    if state == 2 and entry_bar == i:
-        status_str = "BREAKOUT_TODAY"
-
-    # Tier-2 Traffic-Light Flags
-    caution_flags = []
-    hard_skip_flags = []
-    if ext_50 > WARN_EXT_50_PCT:
-        caution_flags.append("EXTENDED")
-    if vol_distorted:
-        caution_flags.append("50D_VOL_SKEW")
-    if risk_pct > WARN_RISK_PCT:
-        caution_flags.append("WIDE_STOP")
-    if state == 2 and locked_bo_gap > GAP_CHASE_PCT:
-        caution_flags.append("GAP_CHASE")
-    if corp_action_chk:
-        caution_flags.append("CORP_ACT_CHK")
-    if state == 2 and locked_bo_squat:
-        hard_skip_flags.append("SQUAT_BO")
-
-    grade, grade_num, grade_cue = compute_v8_grade(caution_flags, hard_skip_flags)
-
-    note = ""
-    if state == 2 and high[i] >= r1_lvl:
-        note = "1R HIT -> Watch Trail to Breakeven"
-
+    status_str = "ARMED" if state == 1 else ("EXECUTE_BUY" if entry_bar == i else "IN_POSITION")
     links = build_x_links(symbol, company_name, industry)
 
     state_entry = {
-        "status": "IN_HANDLE" if state == 1 else "BREAKOUT_ACTIVE",
-        "grade": grade,
-        "caution_flags": caution_flags,
-        "hard_skip_flags": hard_skip_flags,
+        "status": "ARMED" if state == 1 else "IN_POSITION",
+        "size_mult": size_mult,
+        "size_label": size_label,
+        "flags": flags,
         "company_name": company_name,
         "industry": industry,
         "setup_date": setup_date,
-        "breakout_date": breakout_date,
+        "entry_date": entry_date,
         "pivot": lock_piv,
-        "mech_sl": lock_msl,
-        "atr_sl": lock_asl,
+        "mech_sl": lock_sl,
+        "chase_cap": chase_cap,
         "r1_trail": r1_lvl,
         "r2_target": r2_lvl,
         "vol50": round(v50_last, 2),
@@ -1066,23 +1029,19 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
         "industry": industry,
         "isin": isin,
         "status": status_str,
-        "grade": grade,
-        "grade_num": int(grade_num),
-        "grade_cue": grade_cue,
-        "caution_flags": caution_flags,
-        "hard_skip_flags": hard_skip_flags,
+        "size_mult": size_mult,
+        "size_label": size_label,
+        "flags": flags,
         "is_young_ipo": bool(ALLOW_IPO and np.isnan(sma200[i])),
-        "raw_setup_today": bool(last_c_setup),
         "setup_date": setup_date,
-        "breakout_date": breakout_date,
+        "entry_date": entry_date,
         "bars_elapsed": int((i - pivot_bar) if state == 1 else (i - entry_bar)),
         "last_date": dates_str[i],
         "ltp": ltp,
         "dist_pivot_pct": round(((ltp / lock_piv) - 1.0) * 100.0, 2),
         "pivot": lock_piv,
-        "mech_sl": lock_msl,
-        "atr_sl": lock_asl,
-        "active_sl": act_sl,
+        "mech_sl": lock_sl,
+        "chase_cap": chase_cap,
         "risk_pct": risk_pct,
         "r1_trail": r1_lvl,
         "r2_target": r2_lvl,
@@ -1090,20 +1049,14 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
         "sma50": round(s50_last, 2),
         "sma200": round(s200_last, 2),
         "ext_50sma_pct": round(ext_50, 1),
-        "extended_flag": bool(ext_50 > WARN_EXT_50_PCT),
         "base_pos_pct": round(base_pos_last, 0),
         "med20_turn_cr": med20_turn_cr,
         "atr_ratio_pct": round(atr_r_last, 1),
-        "vol_pct_50d": round(vr50_last, 1),
         "vol_pct_med20": round(vr_m20_last, 1),
-        "vol_distorted": vol_distorted,
         "rsi14": round(rsi_last, 1),
         "close_rng_pct": round(cr_last, 1),
-        "bo_gap_pct": round(float(locked_bo_gap), 2),
-        "weak_candle": weak_candle,
-        "mom_weak": mom_weak,
-        "breakout_quality": breakout_quality,
-        "note": note,
+        "dist_5d": d5_last,
+        "dist_20d": d20_last,
         "links": links,
         "filings": [],
         "news": [],
@@ -1113,7 +1066,7 @@ def replay_universal_v8(symbol, company_name, industry, isin, df, nifty_ret_map,
 
 # ==================== MAIN RUNNER ====================
 def main():
-    parser = argparse.ArgumentParser(description="SEPA / VCP Universal v8 - Cloud & Local Scanner")
+    parser = argparse.ArgumentParser(description="SEPA / VCP Universal v9 - Cloud & Local Scanner")
     parser.add_argument("--source", choices=["yfinance", "kite"], default="yfinance", help="Data source (default: yfinance)")
     parser.add_argument("--limit", type=int, default=0, help="Scan only first N stocks")
     parser.add_argument("--cache-only", action="store_true", help="Kite mode only: run offline on cached CSVs")
@@ -1123,7 +1076,7 @@ def main():
     parser.add_argument("--refresh-universe", action="store_true", help="Re-download Nifty Total 750 CSV")
     args = parser.parse_args()
 
-    print("\n=== SEPA / VCP UNIVERSAL v8 - CLOUD / DESK SCANNER ===")
+    print("\n=== SEPA / VCP UNIVERSAL v9 - ZERO-INTERPRETATION SCANNER ===")
     uni_df = load_universe(force_refresh=args.refresh_universe)
     if args.limit > 0:
         uni_df = uni_df.head(args.limit)
@@ -1132,7 +1085,26 @@ def main():
 
     tokens_cache = load_json_file(TOKENS_FILE, {}) if args.source == "kite" else {}
 
-    # 1. Benchmarks
+    # 0. Fail-Fast Kite CLI Pre-Flight Auth Check (<1s abort on expired login)
+    if args.source == "kite" and not args.cache_only:
+        try:
+            verify_kite_session()
+            print("Kite CLI session check: ACTIVE ✅")
+        except KiteAuthError as e:
+            msg = (
+                f"⛔ SEPA VCP v9 ABORTED ({now_ist_str()}): Kite CLI session expired!\n"
+                f"Run `kite auth login` (or Run_Kite_OnDemand.bat) and re-run.\n"
+                f"Existing state.json & dashboard files were left untouched.\n"
+                f"Detail: {e}"
+            )
+            print("\n" + "=" * 90)
+            print(msg)
+            print("=" * 90 + "\n")
+            if not args.skip_telegram:
+                send_telegram(msg)
+            sys.exit(2)
+
+    # 1. Benchmarks: NIFTY 50, NIFTY MIDCAP 150, NIFTY SMALLCAP 250
     nifty_ret_map = {}
     nifty_60d_latest = None
     last_market_date = ""
@@ -1148,6 +1120,8 @@ def main():
             nifty_60d_latest = float(df_nifty["ret60"].iloc[-1]) * 100.0
             last_market_date = df_nifty["date"].iloc[-1].strftime("%Y-%m-%d")
             print(f"NIFTY 50 (60d Return): {nifty_60d_latest:+.2f}% (last bar: {last_market_date})")
+    except KiteAuthError:
+        raise
     except Exception as e:
         print(f"[WARN] NIFTY 50 issue: {e}")
 
@@ -1169,8 +1143,36 @@ def main():
         if len(df_mid) >= 50:
             midcap_ok_latest = bool(df_mid["close"].iloc[-1] > df_mid["sma50"].iloc[-1])
             print(f"{midcap_label}: {df_mid['close'].iloc[-1]:.2f} vs 50 SMA {df_mid['sma50'].iloc[-1]:.2f} -> {'PASS' if midcap_ok_latest else 'FAIL'}")
+    except KiteAuthError:
+        raise
     except Exception as e:
         print(f"[WARN] Midcap 150 issue: {e}")
+
+    smallcap_ok_map = {}
+    smallcap_ok_latest = None
+    smallcap_label = "NIFTY SMLCAP 250"
+    try:
+        if args.source == "yfinance":
+            df_sml = fetch_yf_single("HDFCSML250.NS", period="2y")
+            smallcap_label = "HDFCSML250 (Smallcap 250 Proxy)"
+            if len(df_sml) < 60:
+                df_sml = fetch_yf_single("SMALLCAP.NS", period="2y")
+                smallcap_label = "SMALLCAP ETF (Smallcap 250 Proxy)"
+            if len(df_sml) < 60:
+                df_sml = fetch_yf_single("^CNXSC", period="2y")
+                smallcap_label = "NIFTY SMALLCAP 100 (Fallback)"
+        else:
+            df_sml = fetch_or_update_kite_candles("NIFTYSMLCAP250", tokens_cache, "NSE:NIFTY SMLCAP 250", full_days=420, skip_fetch=args.cache_only)
+        df_sml["sma50"] = df_sml["close"].rolling(50).mean()
+        for _, r in df_sml.dropna(subset=["sma50"]).iterrows():
+            smallcap_ok_map[r["date"].strftime("%Y-%m-%d")] = bool(r["close"] > r["sma50"])
+        if len(df_sml) >= 50:
+            smallcap_ok_latest = bool(df_sml["close"].iloc[-1] > df_sml["sma50"].iloc[-1])
+            print(f"{smallcap_label}: {df_sml['close'].iloc[-1]:.2f} vs 50 SMA {df_sml['sma50'].iloc[-1]:.2f} -> {'PASS' if smallcap_ok_latest else 'FAIL'}")
+    except KiteAuthError:
+        raise
+    except Exception as e:
+        print(f"[WARN] Smallcap 250 issue: {e}")
 
     # 2. Fetch & Replay Loop
     t0 = time.time()
@@ -1202,17 +1204,23 @@ def main():
             loaded_count += 1
             if last_market_date and df["date"].iloc[-1].strftime("%Y-%m-%d") == last_market_date:
                 matched_date_count += 1
-            rec, st_entry = replay_universal_v8(sym, cname, ind, isin, df, nifty_ret_map, midcap_ok_map)
+            rec, st_entry = replay_universal_v9(sym, cname, ind, isin, df, nifty_ret_map, midcap_ok_map, smallcap_ok_map)
             if rec is not None:
                 actionable.append(rec)
                 state_map[sym] = st_entry
+        except KiteAuthError as e:
+            msg = f"⛔ SEPA VCP v9 ABORTED MID-SCAN ({now_ist_str()}): Kite session expired at {sym}. Run `kite auth login`. Existing outputs untouched. ({e})"
+            print("\n" + msg)
+            if not args.skip_telegram:
+                send_telegram(msg)
+            sys.exit(2)
         except Exception:
             errors += 1
 
     if args.source == "kite" and not args.cache_only:
         save_json_file(TOKENS_FILE, tokens_cache)
 
-    # ---- Data Health / Freshness Check (guards against holidays, Muhurat & Yahoo lag) ----
+    # ---- Data Health / Freshness Check ----
     prev_meta = load_json_file(OUT_JSON, {}).get("meta", {})
     prev_mkt_date = str(prev_meta.get("market_date", ""))
     today_ist = datetime.now(IST).date()
@@ -1248,53 +1256,45 @@ def main():
         and health_status in ("STALE_FEED", "LOW_COVERAGE")
         and STATE_FILE.exists()
     )
-    # 3. Enrich Active Setups with Filings & Stock/Sector News (and Auto-SKIP on Board Meeting/Results)
+
+    # 3. Enrich Active Setups with Filings & News (Binary Earnings/Board-Meeting Veto)
     if actionable and not args.skip_news:
         print(f"\nFetching 14d corporate filings & stock/sector news for {len(actionable)} active stock(s)...")
+        filtered_actionable = []
         for r in actionable:
             r["filings"] = fetch_corporate_filings(r["symbol"], r["short_name"], isin=r.get("isin", ""))
             r["news"] = fetch_news(r["symbol"], r["short_name"], r["industry"])
             if has_earnings_filing(r["filings"]):
-                if "EARNINGS_MTG" not in r["hard_skip_flags"]:
-                    r["hard_skip_flags"].append("EARNINGS_MTG")
-                grade, grade_num, grade_cue = compute_v8_grade(r["caution_flags"], r["hard_skip_flags"])
-                r["grade"] = grade
-                r["grade_num"] = int(grade_num)
-                r["grade_cue"] = grade_cue
-                if r["symbol"] in state_map:
-                    state_map[r["symbol"]]["grade"] = grade
-                    state_map[r["symbol"]]["hard_skip_flags"] = list(r["hard_skip_flags"])
+                print(f"  [VETO] {r['symbol']} blocked by Board Meeting / Financial Results filing.")
+                state_map.pop(r["symbol"], None)
+                continue
+            filtered_actionable.append(r)
+        actionable = filtered_actionable
 
     if skip_state_overwrite:
         print(f"[WARN] Stale/low-coverage feed ({health_status}); keeping previous state.json intact.")
     else:
         save_json_file(STATE_FILE, state_map)
 
-    # Sort: Grade A -> Grade B -> SKIP, then BREAKOUT_TODAY -> IN_HANDLE -> BREAKOUT_ACTIVE
-    order = {"BREAKOUT_TODAY": 0, "IN_HANDLE": 1, "BREAKOUT_ACTIVE": 2}
-    actionable.sort(key=lambda x: (-x.get("grade_num", 0), order.get(x["status"], 9), not x["raw_setup_today"], x["ext_50sma_pct"]))
+    order = {"EXECUTE_BUY": 0, "ARMED": 1, "IN_POSITION": 2}
+    actionable.sort(key=lambda x: (order.get(x["status"], 9), -x.get("size_mult", 0.0), x["symbol"]))
 
-    # 4. Console Table (Clean — Traffic-Light Grade, No GTTs, No Fixed Capital/Qty)
-    print("\n" + "=" * 124)
-    print(f"{'GRADE':<6} {'SYMBOL':<12} {'STATE':<15} {'LTP':>8} {'PIVOT':>8} {'MECH SL':>8} {'RISK%':>6} {'2R TGT':>8} {'BASE%':>5} {'M20V%':>5} {'FLAGS'}")
-    print("-" * 124)
+    # 4. Console Table (Clean Binary v9 Output)
+    print("\n" + "=" * 118)
+    print(f"{'SYMBOL':<12} {'STATE':<13} {'SIZE':<10} {'LTP':>8} {'PIVOT':>8} {'MECH SL':>8} {'CAP(+4%)':>8} {'2R TGT':>8} {'FLAGS'}")
+    print("-" * 118)
     for r in actionable:
-        fl = list(r.get("hard_skip_flags", [])) + list(r.get("caution_flags", []))
-        if r["raw_setup_today"]:
-            fl.append("RAW")
-        if r["status"] != "IN_HANDLE":
-            fl.append(r["breakout_quality"])
-        g_lbl = f"GR-{r['grade']}" if r["grade"] in ("A", "B") else "SKIP"
         print(
-            f"{g_lbl:<6} {r['symbol']:<12} {r['status']:<15} {r['ltp']:>8.2f} {r['pivot']:>8.2f} "
-            f"{r['mech_sl']:>8.2f} {r['risk_pct']:>5.1f}% {r['r2_target']:>8.2f} "
-            f"{r['base_pos_pct']:>4.0f}% {r['vol_pct_med20']:>4.0f}% {' | '.join(fl)}"
+            f"{r['symbol']:<12} {r['status']:<13} {r['size_label']:<10} {r['ltp']:>8.2f} "
+            f"{r['pivot']:>8.2f} {r['mech_sl']:>8.2f} {r['chase_cap']:>8.2f} {r['r2_target']:>8.2f} "
+            f"{' | '.join(r.get('flags', []))}"
         )
     if not actionable:
-        print("  No active VCP Handles or Breakouts today. Cash is a position.")
-    print("=" * 124)
+        print("  NO ACTION — 0 ARMED or EXECUTE_BUY setups today.")
+    print("=" * 118)
     print(f"Completed in {time.time() - t0:.1f}s | Active: {len(actionable)} | Errors/Skipped: {errors}")
 
+    smallcap_str = "N/A" if smallcap_ok_latest is None else ("PASS" if smallcap_ok_latest else "FAIL")
     meta = {
         "generated_at": now_ist_str(),
         "market_date": last_market_date or datetime.now(IST).strftime("%Y-%m-%d"),
@@ -1304,7 +1304,8 @@ def main():
         "matched_date_count": matched_date_count,
         "nifty_60d": f"{nifty_60d_latest:+.2f}%" if nifty_60d_latest is not None else "N/A",
         "midcap_status": "PASS" if midcap_ok_latest else "FAIL",
-        "version": "v8",
+        "smallcap_status": smallcap_str,
+        "version": "v9",
         "stop_engine": STOP_ENGINE,
         "data_health": {
             "status": health_status,
@@ -1318,42 +1319,27 @@ def main():
     print(f"Saved state -> {STATE_FILE}")
     print(f"Saved PWA JSON -> {DOCS_JSON}")
 
-    # 5. Telegram Summary Alert (v8 Traffic-Light Grades — No GTTs, No Capital/Qty)
+    # 5. Telegram Summary Alert (v9 Binary ARMED / EXECUTE_BUY)
     if not args.skip_telegram and TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
-        grade_a = [r for r in actionable if r["grade"] == "A"]
-        grade_b = [r for r in actionable if r["grade"] == "B"]
-        skipped = [r for r in actionable if r["grade"] == "SKIP"]
-        tradeable = grade_a + grade_b
-        if tradeable:
+        regime_line = f"NIFTY 60d: {meta['nifty_60d']} | Mid150: {meta['midcap_status']} | Sml250: {meta['smallcap_status']}"
+        if actionable:
             lines = [
-                f"SEPA VCP v8 EOD ({meta['generated_at']})",
-                f"NIFTY 60d: {meta['nifty_60d']} | Midcap 150: {meta['midcap_status']} | A: {len(grade_a)} | B: {len(grade_b)}",
+                f"SEPA VCP v9 EOD ({meta['generated_at']})",
+                f"{regime_line} | Count: {len(actionable)}",
                 "",
             ]
-            for r in tradeable[:12]:
-                g_icon = "🟢 GRADE A" if r["grade"] == "A" else "🟡 GRADE B"
-                flags = list(r.get("caution_flags", []))
-                if r["raw_setup_today"]:
-                    flags.append("RAW")
-                if any(f.get("risk_flag") for f in r.get("filings", [])):
-                    flags.append("FILING-RISK")
-                fl_str = f" [{' '.join(flags)}]" if flags else ""
+            for r in actionable[:15]:
+                fl_str = f" [{' '.join(r['flags'])}]" if r.get("flags") else ""
                 lines.append(
-                    f"{g_icon} · {r['symbol']} ({r['status'].replace('_', ' ')}){fl_str}\n"
-                    f"  LTP {r['ltp']:.2f} | Piv {r['pivot']:.2f} | SL {r['mech_sl']:.2f} (-{r['risk_pct']:.1f}%) | 1R {r['r1_trail']:.2f} | 2R {r['r2_target']:.2f}"
+                    f"• {r['symbol']} | {r['status']} | {r['size_label']}{fl_str}\n"
+                    f"  Piv {r['pivot']:.2f} | SL {r['mech_sl']:.2f} (-{r['risk_pct']:.1f}%) | Cap {r['chase_cap']:.2f} | 2R {r['r2_target']:.2f}"
                 )
-            if skipped:
-                sk_str = ", ".join(f"{r['symbol']} ({'+'.join(r['hard_skip_flags'] or r['caution_flags'])})" for r in skipped[:6])
-                lines.append(f"\n🔴 Auto-Skipped: {sk_str}")
         else:
             lines = [
-                f"SEPA VCP v8 EOD ({meta['generated_at']})",
-                f"NIFTY 60d: {meta['nifty_60d']} | Midcap 150: {meta['midcap_status']}",
-                "0 Grade A/B VCP setups today. Cash is a position.",
+                f"SEPA VCP v9 EOD ({meta['generated_at']})",
+                regime_line,
+                "NO ACTION — 0 ARMED or EXECUTE_BUY setups today.",
             ]
-            if skipped:
-                sk_str = ", ".join(f"{r['symbol']} ({'+'.join(r['hard_skip_flags'] or r['caution_flags'])})" for r in skipped[:6])
-                lines.append(f"🔴 Auto-Skipped: {sk_str}")
         if health_status != "OK":
             lines.append(f"\n⚠️ {health_message}")
         if DASHBOARD_URL:
