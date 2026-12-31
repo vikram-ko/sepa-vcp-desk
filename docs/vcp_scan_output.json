@@ -1,19 +1,19 @@
 {
   "meta": {
-    "generated_at": "2026-12-30 17:31 IST",
-    "market_date": "2026-12-30",
+    "generated_at": "2026-12-31 16:32 IST",
+    "market_date": "2026-12-31",
     "source": "YFINANCE",
     "scanned_count": 744,
     "loaded_count": 744,
     "matched_date_count": 744,
-    "nifty_60d": "+10.87%",
-    "midcap_status": "FAIL",
+    "nifty_60d": "+12.88%",
+    "midcap_status": "PASS",
     "smallcap_status": "FAIL",
     "version": "v9",
     "stop_engine": "Mechanical",
     "data_health": {
       "status": "OK",
-      "message": "Healthy \u2014 744/744 stocks synced to 2026-12-30.",
+      "message": "Healthy \u2014 744/744 stocks synced to 2026-12-31.",
       "check_pc": false
     }
   },
