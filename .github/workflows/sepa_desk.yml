@@ -1,8 +1,8 @@
-name: SEPA VCP v9 Cloud Desk
+name: SEPA VCP v9.1 Cloud Desk
 
 on:
-  # Triggered on the dot at 15:15 IST & 16:30 IST Mon-Fri via cron-job.org
-  # (GitHub native schedule: removed to avoid delayed duplicate 2 AM runs)
+  # Triggered at 15:16 IST & 16:31 IST Mon-Fri via cron-job.org
+  # Existing cron-job.org JSON payloads remain 100% compatible.
   workflow_dispatch:
     inputs:
       mode:
@@ -14,6 +14,11 @@ on:
           - eod_scan
           - squat_check
           - both
+      refresh_universe:
+        description: 'Force refresh Nifty Total Market 750 CSV from NSE?'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -34,7 +39,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 3:15 PM Squat Monitor (v9)
+      - name: Run 3:16 PM Binary Gate (v9.1)
         if: inputs.mode == 'squat_check' || inputs.mode == 'both'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -42,21 +47,28 @@ jobs:
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: python squat_monitor.py --source yfinance
 
-      - name: Run 4:30 PM EOD VCP v9 Scanner
+      - name: Run 4:31 PM EOD VCP v9.1 Scanner
         if: inputs.mode == 'eod_scan' || inputs.mode == 'both'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-        run: python vcp_scanner.py --source yfinance --no-browser
+        run: |
+          REFRESH_FLAG=""
+          DOW=$(TZ='Asia/Kolkata' date +%u)
+          if [ "$DOW" = "1" ] || [ "${{ inputs.refresh_universe }}" = "true" ]; then
+            REFRESH_FLAG="--refresh-universe"
+            echo "Universe refresh enabled (DOW=$DOW, manual=${{ inputs.refresh_universe }})"
+          fi
+          python vcp_scanner.py --source yfinance --no-browser $REFRESH_FLAG
 
-      - name: Publish updated JSON & state to GitHub Pages
+      - name: Publish updated JSON, state & universe to GitHub Pages
         run: |
           git config user.name "SEPA Cloud Desk"
           git config user.email "actions@users.noreply.github.com"
-          git add state.json docs/vcp_scan_output.json docs/squat_output.json
+          git add state.json universe.csv docs/vcp_scan_output.json docs/squat_output.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore: update SEPA VCP v9 desk data [skip ci]"
+            git commit -m "chore: update SEPA VCP v9.1 desk data [skip ci]"
             git push
           else
             echo "No changes to commit."
