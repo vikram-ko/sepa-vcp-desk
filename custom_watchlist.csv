@@ -1,0 +1,5 @@
+# Optional Custom Watchlist (Recent IPOs / Non-750 Leaders)
+# Add one NSE symbol per line (only Symbol is required; Company Name, Industry, ISIN are optional).
+# Automatically deduplicated against Nifty Total Market 750 on every scan.
+Symbol,Company Name,Industry,ISIN Code
+CORONA,Corona Remedies Ltd.,Healthcare,INE02OZ01014

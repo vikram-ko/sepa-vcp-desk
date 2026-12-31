@@ -171,7 +171,7 @@ def send_telegram(msg):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="3:15 PM Binary Close Gate Monitor (Universal v9)")
+    parser = argparse.ArgumentParser(description="3:15 PM Binary Close Gate Monitor (Universal v9.1)")
     parser.add_argument("--source", choices=["yfinance", "kite"], default="yfinance", help="Data source (default: yfinance)")
     parser.add_argument("--symbols", type=str, default="", help="Optional comma-separated symbols e.g. SAILIFE,AETHER")
     parser.add_argument("--skip-telegram", action="store_true", help="Skip Telegram notification")
@@ -207,13 +207,13 @@ def main():
     if not targets:
         print(f"\n[{now_str}] NO ACTION — 0 ARMED symbols in state.json.")
         payload = {
-            "meta": {"generated_at": now_str, "source": args.source.upper(), "checked_count": 0, "version": "v9"},
+            "meta": {"generated_at": now_str, "source": args.source.upper(), "checked_count": 0, "version": "v9.1"},
             "results": [],
         }
         DOCS_SQUAT_JSON.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return
 
-    print(f"\n=== 3:15 PM BINARY CLOSE GATE v9 ({now_str} | {args.source.upper()}) ===")
+    print(f"\n=== 3:15 PM BINARY CLOSE GATE v9.1 ({now_str} | {args.source.upper()}) ===")
     print("=" * 118)
     print(f"{'SIZE':<10} {'SYMBOL':<11} {'LTP':>8} {'PIVOT':>8} {'MECH SL':>8} {'RNG%':>6} {'VOL/M20':>8} {'CHASE%':>7} {'RISK%':>6} {'VERDICT'}")
     print("-" * 118)
@@ -291,13 +291,13 @@ def main():
     print("=" * 118 + "\n")
 
     payload = {
-        "meta": {"generated_at": now_str, "source": args.source.upper(), "checked_count": len(rows), "version": "v9"},
+        "meta": {"generated_at": now_str, "source": args.source.upper(), "checked_count": len(rows), "version": "v9.1"},
         "results": rows,
     }
     DOCS_SQUAT_JSON.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     if not args.skip_telegram and alerts and TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
-        msg = f"3:15 PM Binary Gate v9 ({now_str}):\n\n" + "\n".join(alerts)
+        msg = f"3:15 PM Binary Gate v9.1 ({now_str}):\n\n" + "\n".join(alerts)
         msg += "\n\nRun 10s X Veto check before placing order."
         if DASHBOARD_URL:
             msg += f"\nOpen Desk: {DASHBOARD_URL}"

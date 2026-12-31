@@ -29,11 +29,12 @@ except ImportError:
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-# ==================== USER CONFIGURATION (UNIVERSAL v9 ZERO-INTERPRETATION) ====================
+# ==================== USER CONFIGURATION (UNIVERSAL v9.1 ZERO-INTERPRETATION) ====================
 STOP_ENGINE = "Mechanical"     # Single stop only — Mechanical SL
 
 ATR_THRESH_PCT = 60.0
 VOL_MED20_THRESH_PCT = 80.0
+VOL_5V50_THRESH_PCT = 70.0     # Multi-week quiet handle: 5d median <= 70% of 50d median
 REQ_SMA200_UP = True
 ALLOW_IPO = True
 MARKET_FILTER = False          # Require Midcap 150 > 50 SMA (default False: display telemetry)
@@ -58,7 +59,7 @@ CHURN_CR_MAX_PCT = 25.0
 MAX_HANDLE_DIST_5 = 0
 MAX_DIST_DAYS_20 = 2
 MIN_PRICE_RS = 50.0
-MIN_TURNOVER_RS = 10.0 * 1e7   # Rs 10 Cr 20d median turnover
+MIN_TURNOVER_RS = 5.0 * 1e7    # Rs 5 Cr 20d median turnover (v9.1)
 
 MAX_RISK_PCT = 7.5
 MAX_HANDLE_BARS = 15
@@ -94,14 +95,15 @@ DOCS_DIR.mkdir(exist_ok=True)
 CACHE_DIR = BASE_DIR / "data_cache"
 CACHE_DIR.mkdir(exist_ok=True)
 UNIVERSE_CSV = BASE_DIR / "universe.csv"
+CUSTOM_WATCHLIST_CSV = BASE_DIR / "custom_watchlist.csv"
 TOKENS_FILE = BASE_DIR / "tokens_cache.json"
 STATE_FILE = BASE_DIR / "state.json"
 OUT_JSON = BASE_DIR / "vcp_scan_output.json"
 DOCS_JSON = DOCS_DIR / "vcp_scan_output.json"
 
 UNIVERSE_URLS = [
-    "https://www.niftyindices.com/IndexConstituent/ind_niftytotalmarket_list.csv",
     "https://nsearchives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv",
+    "https://www.niftyindices.com/IndexConstituent/ind_niftytotalmarket_list.csv",
 ]
 
 RISK_KEYWORDS = [
@@ -249,27 +251,63 @@ def clean_universe_df(df):
     )
 
 
+def load_custom_watchlist():
+    if not CUSTOM_WATCHLIST_CSV.exists():
+        return pd.DataFrame(columns=["Symbol", "Company Name", "Industry", "ISIN Code"])
+    try:
+        raw_lines = [
+            ln for ln in CUSTOM_WATCHLIST_CSV.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        if not raw_lines:
+            return pd.DataFrame(columns=["Symbol", "Company Name", "Industry", "ISIN Code"])
+        if "symbol" not in raw_lines[0].lower():
+            raw_lines.insert(0, "Symbol")
+        cdf = pd.read_csv(io.StringIO("\n".join(raw_lines)))
+        return clean_universe_df(cdf)
+    except Exception as e:
+        print(f"[WARN] Could not parse {CUSTOM_WATCHLIST_CSV.name}: {e}")
+        return pd.DataFrame(columns=["Symbol", "Company Name", "Industry", "ISIN Code"])
+
+
 def load_universe(force_refresh=False):
-    if UNIVERSE_CSV.exists() and not force_refresh:
-        return clean_universe_df(pd.read_csv(UNIVERSE_CSV))
+    base_df = None
+    if force_refresh or not UNIVERSE_CSV.exists():
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "text/csv,text/plain,*/*",
+            "Referer": "https://www.nseindia.com/",
+        }
+        for url in UNIVERSE_URLS:
+            try:
+                r = requests.get(url, headers=headers, timeout=20)
+                if r.status_code == 200 and "Symbol" in r.text:
+                    df = pd.read_csv(io.StringIO(r.text))
+                    cleaned = clean_universe_df(df)
+                    if len(cleaned) >= 700:
+                        df.to_csv(UNIVERSE_CSV, index=False)
+                        print(f"Refreshed Nifty Total Market CSV ({len(cleaned)} EQ symbols) from {url}")
+                        base_df = cleaned
+                        break
+                    else:
+                        print(f"[WARN] Ignored incomplete CSV ({len(cleaned)} rows) from {url}")
+            except Exception as e:
+                print(f"[WARN] Universe download failed from {url}: {e}")
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-        "Accept": "text/csv,text/plain,*/*",
-    }
-    for url in UNIVERSE_URLS:
-        try:
-            r = requests.get(url, headers=headers, timeout=15)
-            if r.status_code == 200 and "Symbol" in r.text:
-                df = pd.read_csv(io.StringIO(r.text))
-                df.to_csv(UNIVERSE_CSV, index=False)
-                return clean_universe_df(df)
-        except Exception as e:
-            print(f"[WARN] Universe download failed from {url}: {e}")
+    if base_df is None:
+        if not UNIVERSE_CSV.exists():
+            raise RuntimeError(f"Could not load universe CSV at {UNIVERSE_CSV}")
+        base_df = clean_universe_df(pd.read_csv(UNIVERSE_CSV))
 
-    if UNIVERSE_CSV.exists():
-        return clean_universe_df(pd.read_csv(UNIVERSE_CSV))
-    raise RuntimeError(f"Could not load universe CSV at {UNIVERSE_CSV}")
+    custom_df = load_custom_watchlist()
+    if len(custom_df) > 0:
+        existing_syms = set(base_df["Symbol"])
+        added_df = custom_df[~custom_df["Symbol"].isin(existing_syms)]
+        if len(added_df) > 0:
+            merged = pd.concat([base_df, added_df], ignore_index=True)
+            print(f"Merged custom_watchlist.csv: +{len(added_df)} unique symbol(s) -> {len(merged)} total")
+            return merged
+    return base_df
 
 
 # ==================== DATA SOURCE 1: YFINANCE (CLOUD ZERO-LOGIN) ====================
@@ -713,9 +751,9 @@ def send_telegram(message):
         print(f"[WARN] Telegram alert failed: {e}")
 
 
-# ==================== UNIVERSAL v9 BINARY SIZING HELPER ====================
-def compute_v9_size_mult(ext_50, vol_distorted, left_supply_flag, corp_action_chk, has_earnings_flag):
-    """Zero-interpretation sizing: 0 flags = 1.0x, 1 flag = 0.5x, 2+ flags or earnings/corp glitch = 0.0x (BLOCK)."""
+# ==================== UNIVERSAL v9.1 BINARY SIZING HELPER ====================
+def compute_v9_size_mult(ext_50, left_supply_flag, corp_action_chk, has_earnings_flag):
+    """Zero-interpretation sizing (v9.1): 0 flags = 1.0x, 1 flag = 0.5x, 2 flags (EXT>15% + LEFT_SUPPLY) or earnings/corp glitch = 0.0x (BLOCK)."""
     if has_earnings_flag or corp_action_chk:
         return 0.0, [], "BLOCKED"
     flags = []
@@ -723,8 +761,6 @@ def compute_v9_size_mult(ext_50, vol_distorted, left_supply_flag, corp_action_ch
         flags.append("LEFT_SUPPLY")
     if ext_50 > WARN_EXT_50_PCT:
         flags.append("EXT>15%")
-    if vol_distorted:
-        flags.append("50D_SKEW")
     if len(flags) >= 2:
         return 0.0, flags, "BLOCKED"
     if len(flags) == 1:
@@ -776,7 +812,9 @@ def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map,
     flat_count_10 = pd.Series(is_flat_bar.astype(float)).rolling(10).sum().fillna(0.0).to_numpy(dtype=float)
 
     vol50 = df["volume"].rolling(50).mean().to_numpy(dtype=float)
+    vol_med5 = df["volume"].rolling(5).median().to_numpy(dtype=float)
     vol_med20 = df["volume"].rolling(20).median().to_numpy(dtype=float)
+    vol_med50 = df["volume"].rolling(50).median().to_numpy(dtype=float)
     med20_turnover = (df["close"] * df["volume"]).rolling(20).median().to_numpy(dtype=float)
 
     g_pivot = df["high"].rolling(5).max().to_numpy(dtype=float)
@@ -793,6 +831,7 @@ def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map,
     rng = high - low
     cr_pct = np.where(rng > 0, ((close - low) / np.where(rng > 0, rng, 1.0)) * 100.0, 50.0)
     vol_ratio_m20 = np.where((vol_med20 > 0) & (~np.isnan(vol_med20)), (vol / vol_med20) * 100.0, np.nan)
+    vol_5v50_pct = np.where((vol_med50 > 0) & (~np.isnan(vol_med50)) & (~np.isnan(vol_med5)), (vol_med5 / vol_med50) * 100.0, np.nan)
 
     prev_close = np.roll(close, 1)
     prev_close[0] = close[0]
@@ -863,8 +902,11 @@ def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map,
             c_vci = False
 
         vrm_i = vol_ratio_m20[i]
+        v5v50_i = vol_5v50_pct[i]
         m20_turn_i = med20_turnover[i]
-        c_vdu = (not np.isnan(vrm_i)) and (vrm_i <= VOL_MED20_THRESH_PCT) and (not np.isnan(m20_turn_i)) and (m20_turn_i >= MIN_TURNOVER_RS)
+        c_vdu_day = (not np.isnan(vrm_i)) and (vrm_i <= VOL_MED20_THRESH_PCT)
+        c_vdu_base = (not np.isnan(v5v50_i)) and (v5v50_i <= VOL_5V50_THRESH_PCT)
+        c_vdu = (c_vdu_day or c_vdu_base) and (not np.isnan(m20_turn_i)) and (m20_turn_i >= MIN_TURNOVER_RS)
 
         e20_i = ema20[i]
         r14_i = rsi14[i]
@@ -894,11 +936,8 @@ def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map,
         d5_i = int(dist_count_5[i]) if not np.isnan(dist_count_5[i]) else 0
         d20_i = int(dist_count_20[i]) if not np.isnan(dist_count_20[i]) else 0
         lsup_i = (d5_i == 0) and (1 <= d20_i <= MAX_DIST_DAYS_20)
-        vol50_i = float(vol50[i]) if not np.isnan(vol50[i]) else 0.0
-        vmed20_i = float(vol_med20[i]) if not np.isnan(vol_med20[i]) else 0.0
-        skew_i = (vol50_i / vmed20_i >= 2.0) if vmed20_i > 0 else False
         corp_i = bool(max_abs_ret_10[i] > 22.0)
-        sz_mult_i, fl_i, _ = compute_v9_size_mult(ext50_i, skew_i, lsup_i, corp_i, False)
+        sz_mult_i, fl_i, _ = compute_v9_size_mult(ext50_i, lsup_i, corp_i, False)
 
         if c_setup and valid_box and (sz_mult_i > 0.0) and (state == 0):
             state = 1
@@ -973,7 +1012,7 @@ def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map,
     vmed20_last = float(vol_med20[i]) if not np.isnan(vol_med20[i]) else 0.0
     v50_last = float(vol50[i]) if not np.isnan(vol50[i]) else 0.0
     vr_m20_last = float(vol_ratio_m20[i]) if not np.isnan(vol_ratio_m20[i]) else 0.0
-    vol_distorted = bool((v50_last / vmed20_last >= 2.0) if vmed20_last > 0 else False)
+    v5v50_last = float(vol_5v50_pct[i]) if not np.isnan(vol_5v50_pct[i]) else 100.0
     med20_turn_cr = round(float(med20_turnover[i]) / 1e7, 1) if not np.isnan(med20_turnover[i]) else 0.0
     rsi_last = float(rsi14[i]) if not np.isnan(rsi14[i]) else 50.0
     cr_last = float(cr_pct[i])
@@ -985,7 +1024,7 @@ def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map,
     corp_action_chk = bool(max_abs_ret_10[i] > 22.0)
 
     if state == 1:
-        size_mult, flags, size_label = compute_v9_size_mult(ext_50, vol_distorted, left_supply_flag, corp_action_chk, False)
+        size_mult, flags, size_label = compute_v9_size_mult(ext_50, left_supply_flag, corp_action_chk, False)
         if size_mult == 0.0:
             return None, None
     else:
@@ -1053,6 +1092,7 @@ def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map,
         "med20_turn_cr": med20_turn_cr,
         "atr_ratio_pct": round(atr_r_last, 1),
         "vol_pct_med20": round(vr_m20_last, 1),
+        "vol_5v50_pct": round(v5v50_last, 1),
         "rsi14": round(rsi_last, 1),
         "close_rng_pct": round(cr_last, 1),
         "dist_5d": d5_last,
@@ -1066,7 +1106,7 @@ def replay_universal_v9(symbol, company_name, industry, isin, df, nifty_ret_map,
 
 # ==================== MAIN RUNNER ====================
 def main():
-    parser = argparse.ArgumentParser(description="SEPA / VCP Universal v9 - Cloud & Local Scanner")
+    parser = argparse.ArgumentParser(description="SEPA / VCP Universal v9.1 - Cloud & Local Scanner")
     parser.add_argument("--source", choices=["yfinance", "kite"], default="yfinance", help="Data source (default: yfinance)")
     parser.add_argument("--limit", type=int, default=0, help="Scan only first N stocks")
     parser.add_argument("--cache-only", action="store_true", help="Kite mode only: run offline on cached CSVs")
@@ -1076,7 +1116,7 @@ def main():
     parser.add_argument("--refresh-universe", action="store_true", help="Re-download Nifty Total 750 CSV")
     args = parser.parse_args()
 
-    print("\n=== SEPA / VCP UNIVERSAL v9 - ZERO-INTERPRETATION SCANNER ===")
+    print("\n=== SEPA / VCP UNIVERSAL v9.1 - ZERO-INTERPRETATION SCANNER ===")
     uni_df = load_universe(force_refresh=args.refresh_universe)
     if args.limit > 0:
         uni_df = uni_df.head(args.limit)
@@ -1092,7 +1132,7 @@ def main():
             print("Kite CLI session check: ACTIVE ✅")
         except KiteAuthError as e:
             msg = (
-                f"⛔ SEPA VCP v9 ABORTED ({now_ist_str()}): Kite CLI session expired!\n"
+                f"⛔ SEPA VCP v9.1 ABORTED ({now_ist_str()}): Kite CLI session expired!\n"
                 f"Run `kite auth login` (or Run_Kite_OnDemand.bat) and re-run.\n"
                 f"Existing state.json & dashboard files were left untouched.\n"
                 f"Detail: {e}"
@@ -1209,7 +1249,7 @@ def main():
                 actionable.append(rec)
                 state_map[sym] = st_entry
         except KiteAuthError as e:
-            msg = f"⛔ SEPA VCP v9 ABORTED MID-SCAN ({now_ist_str()}): Kite session expired at {sym}. Run `kite auth login`. Existing outputs untouched. ({e})"
+            msg = f"⛔ SEPA VCP v9.1 ABORTED MID-SCAN ({now_ist_str()}): Kite session expired at {sym}. Run `kite auth login`. Existing outputs untouched. ({e})"
             print("\n" + msg)
             if not args.skip_telegram:
                 send_telegram(msg)
@@ -1305,7 +1345,7 @@ def main():
         "nifty_60d": f"{nifty_60d_latest:+.2f}%" if nifty_60d_latest is not None else "N/A",
         "midcap_status": "PASS" if midcap_ok_latest else "FAIL",
         "smallcap_status": smallcap_str,
-        "version": "v9",
+        "version": "v9.1",
         "stop_engine": STOP_ENGINE,
         "data_health": {
             "status": health_status,
@@ -1324,7 +1364,7 @@ def main():
         regime_line = f"NIFTY 60d: {meta['nifty_60d']} | Mid150: {meta['midcap_status']} | Sml250: {meta['smallcap_status']}"
         if actionable:
             lines = [
-                f"SEPA VCP v9 EOD ({meta['generated_at']})",
+                f"SEPA VCP v9.1 EOD ({meta['generated_at']})",
                 f"{regime_line} | Count: {len(actionable)}",
                 "",
             ]
@@ -1336,7 +1376,7 @@ def main():
                 )
         else:
             lines = [
-                f"SEPA VCP v9 EOD ({meta['generated_at']})",
+                f"SEPA VCP v9.1 EOD ({meta['generated_at']})",
                 regime_line,
                 "NO ACTION — 0 ARMED or EXECUTE_BUY setups today.",
             ]
